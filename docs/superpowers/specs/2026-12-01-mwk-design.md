@@ -194,8 +194,8 @@ We support a strict, documented subset and fail with file:line on anything else:
   `:verify_peer`), `verify_api_cert`, `trusted_certs_dir`, `log_level`, `log_location`,
   `editor`, `knife[:...]`, `encrypted_data_bag_secret`, `authentication_protocol_version`,
   `profile`, `config_d_dir`, `user`, `file_cache_path`, `http_proxy`/`https_proxy`/`no_proxy`;
-- string literals in all common forms (`'…'`, `"…"`, `%q`, `%Q`, heredocs) with `#{…}`
-  interpolation of local variables and `ENV[...]`;
+- string literals in all common forms (`'…'`, `"…"`, `%q`, `%Q`, `%w`) with `#{…}`
+  interpolation of local variables and `ENV[...]` (heredocs are rejected);
 - arrays of literals and variables, `File.dirname(__FILE__)`, `File.join(...)`, `ENV[...]`,
   `File.expand_path(...)`.
 - `STDOUT`/`STDERR` as `log_location`.
@@ -270,7 +270,7 @@ tail, `-u/--user`, `-k/--key`, `-s/--server-url`, `-y/--yes`, `--defaults`, `--p
 |---|---|---|
 | `configure` | interactive write of `~/.chef/credentials` `[default]` | no `--initial`; server URL guess from hostname |
 | `config` | `show`, `list`, `use`, `get`; deprecated aliases `use-profile`, `list-profiles`, `get-profile` with the upstream warning | `-a/--all`, `-r/--raw`, `-i/--ignore-knife-rb` |
-| `node` | `list`, `show`, `edit`, `from file`, `delete`, `run_list add/remove/set`, `environment set` | `--with-uri`, `-r/--run_list`, `-E`, `-a/--all_attributes` |
+| `node` | `list`, `show`, `edit`, `from file`, `delete`, `run_list add/remove/set`, `environment set` | `--with-uri`, `-r/--run-list`, `-E`, `-a/--attribute`, `-S/--field-separator` |
 | `role` | `list`, `show`, `edit`, `from file`, `delete`, `create`, `run_list add/remove/set/clear` | environment-specific run lists deferred |
 | `environment` | `list`, `show`, `edit`, `from file`, `delete`, `create` | `compare` deferred |
 | `client` | `list`, `show`, `create`, `edit`, `delete`; `key list/show/create/delete/edit` | create writes the server-generated private key with `-f`; `--validator`, `-p/--public-key`, `--prevent-keygen` |
@@ -388,6 +388,10 @@ commands:
 - Local mode/serve, bootstrap/SSH, ChefFS tree commands, policyfiles, supermarket, vault,
   users/groups/orgs/ACLs (option B/C surfaces).
 - `knife status` cannot compute fields that require local Ohai; it uses node attributes only.
+- `--color` is accepted but v1 prints uncolored; `log_level`/`log_location` are
+  accepted and ignored; `config list` shows raw profile values; `cookbook
+  download` does not prompt when several versions exist.
+- `--sort-reverse` on `status` is long-only because `-s` is the global server URL.
 
 ## What is left to the builder
 

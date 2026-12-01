@@ -27,7 +27,8 @@ cargo build --release   # target/release/mwk
 ```
 
 Targets: Linux (x86_64, aarch64) and macOS (aarch64). Windows is out of scope
-for v1.
+for v1. The TLS stack uses rustls with the ring provider, so the build needs a
+C compiler/assembler (no cmake or aws-lc).
 
 ## Quick start
 
@@ -73,6 +74,7 @@ on anything else:
 - `File.dirname(__FILE__)`, `File.join(...)`, `File.expand_path(...)`
 - `STDOUT`/`STDERR` as `log_location`
 
+Heredocs are rejected (the design's earlier sentence listing them was wrong).
 Plain assignments to unknown keys are stored (Chef::Config behaviour).
 Conditionals, `require`, heredocs, blocks, and method chains are rejected.
 
@@ -82,14 +84,14 @@ Conditionals, `require`, heredocs, blocks, and method chains are rejected.
 |---|---|
 | `configure` | interactive credentials profile |
 | `config` | `show`, `get`, `list`, `use` plus the deprecated `use-profile`, `list-profiles`, `get-profile` |
-| `node` | `list`, `show`, `create`, `edit`, `from file`, `delete`, `run_list add/remove/set`, `environment set` |
+| `node` | `list`, `show` (`-a/--attribute`, `-S`), `create`, `edit`, `from file`, `delete`, `run_list add/remove/set`, `environment set` |
 | `role` | `list`, `show`, `create`, `edit`, `from file`, `delete`, `run_list add/remove/set/clear` |
 | `environment` | `list`, `show`, `create`, `edit`, `from file`, `delete` |
 | `client` | `list`, `show`, `create`, `edit`, `delete`, `key list/show/create/delete/edit` |
 | `data bag` | `list`, `show`, `create`, `edit`, `from file`, `delete` |
 | `cookbook` | `list`, `show`, `upload`, `download`, `delete` |
-| `search` | `search INDEX QUERY` |
-| `status` | node check-in status |
+| `search` | `search INDEX QUERY` (`-b/--start`, `-R/--rows`, `-r/--run-list`) |
+| `status` | node check-in status (`-r/--run-list`, `--sort-reverse`, `--hide-by-mins`) |
 | `raw` | arbitrary signed API request |
 | `tag` | `list`, `create`, `delete` |
 | `ssl` | `check`, `fetch` |
@@ -102,8 +104,10 @@ Global flags: `-c/--config`, `--config-option`, `-V`, `--[no-]color`,
 
 Some upstream short flags collide with globals and are long-only here:
 `--description` (role create), `--prevent-keygen`, `--key-name`,
-`--expiration-date` (key commands), `--start` (search), and
-`--include-dependencies` (cookbook upload).
+`--expiration-date` (key commands), `--include-dependencies` (cookbook upload),
+and `--sort-reverse` (status; `-s` is `--server-url`). `cookbook download`
+takes `-D/--download-directory` and `-N/--latest`; `-d` is always
+`--disable-editing`.
 
 ## Cookbooks require metadata.json
 
@@ -111,7 +115,12 @@ Some upstream short flags collide with globals and are long-only here:
 (with `name` and `version`); `knife cookbook metadata` or the chef gem can
 generate it once, and it belongs in the repository. Uploads honour
 `.chefignore`/`chefignore`, use the sandbox API, verify dependencies, and can
-freeze, force, and update an environment constraint.
+freeze, force, and update an environment constraint. Top-level dot-directories
+(`.git`, `.venv`, `.bundle`) and `.uploaded-cookbook-version.json` are skipped
+like upstream. When a cookbook has no local ignore file, a `chefignore` in an
+ancestor directory is used; patterns are matched against the full path and any
+ancestor directory, `!` negates, and the last match wins. `metadata.json`
+without a `name` falls back to the directory name.
 
 ## Signing
 
@@ -119,6 +128,27 @@ Requests use `X-Ops-Sign` protocol 1.3 only: SHA-256 with PKCS#1 v1.5
 (DigestInfo), the standard variant. Knife's default is 1.1 for compatibility;
 1.3 is supported by modern Chef Infra and Cinc servers. `mwk` accepts
 `authentication_protocol_version` only as `"1.3"`.
+
+## Behavior notes
+
+- `from file` creates on a 404 and updates (PUT) when the object already exists.
+- `status` sorts oldest check-in first; `--sort-reverse` puts the freshest first.
+  `--hide-by-mins M` hides nodes that checked in during the last M minutes, as
+  knife does.
+- `search` and `status` page through results until `total` is reached; `-R` is
+  the page size, not a hard cap.
+- `-F pp` prints a Ruby-style `pp` representation (`{"key" => value}`, `nil`).
+- `-V` logs method, URL and status to stderr; `-VV` adds signature metadata and
+  `-VVV` a truncated request body.
+- `--color/--no-color` are accepted, but v1 output is uncolored.
+- `log_level`/`log_location` and `config list -i` are accepted for
+  compatibility (the logger keys have no effect; `-i` shows raw profile data).
+  `verify_api_cert` is applied: `ssl_verify_mode :verify_none` only disables
+  verification when it is false.
+- `cookbook download` refuses to guess when several versions exist and neither
+  a version nor `--latest` was given (no interactive prompt yet).
+- `config list` shows raw profile values instead of resolving each profile's
+  `knife.rb`; `config show` reflects the active profile only.
 
 ## Exit codes
 
