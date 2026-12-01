@@ -9,4 +9,5 @@ pub mod cookbook;
 pub mod editor;
 pub mod exit;
 pub mod model;
+pub mod prompt;
 pub mod render;

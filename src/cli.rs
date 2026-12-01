@@ -5,6 +5,8 @@ use std::path::PathBuf;
 use clap::{ArgAction, Args, CommandFactory, Parser, Subcommand, ValueEnum};
 
 use crate::commands::client::ClientCommand;
+use crate::commands::config::ConfigCommand;
+use crate::commands::configure::ConfigureArgs;
 use crate::commands::cookbook::CookbookCommand;
 use crate::commands::data_bag::DataArgs;
 use crate::commands::environment::EnvironmentCommand;
@@ -199,6 +201,13 @@ pub enum Commands {
         #[command(subcommand)]
         command: CookbookCommand,
     },
+    /// Write a credentials profile.
+    Configure(ConfigureArgs),
+    /// Show and select configuration and profiles.
+    Config {
+        #[command(subcommand)]
+        command: ConfigCommand,
+    },
 }
 
 pub fn run() -> i32 {
@@ -289,6 +298,8 @@ pub fn run() -> i32 {
             Commands::Search(args) => commands::search::run(&session, args).await,
             Commands::Status(args) => commands::status::run(&session, args).await,
             Commands::Cookbook { command } => commands::cookbook::run(&session, command).await,
+            Commands::Configure(args) => commands::configure::run(&session, args).await,
+            Commands::Config { command } => commands::config::run(&session, command).await,
         }
     });
 

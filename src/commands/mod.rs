@@ -1,6 +1,8 @@
 //! Command dispatch and shared command state.
 
 pub mod client;
+pub mod config;
+pub mod configure;
 pub mod cookbook;
 pub mod data_bag;
 pub mod edit;
