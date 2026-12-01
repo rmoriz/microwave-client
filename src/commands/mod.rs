@@ -2,6 +2,7 @@
 
 pub mod client;
 pub mod data_bag;
+pub mod edit;
 pub mod environment;
 pub mod node;
 pub mod object_file;
@@ -82,6 +83,8 @@ pub enum CliError {
     Render(#[from] RenderError),
     #[error("{0}")]
     Json(#[from] serde_json::Error),
+    #[error("{0}")]
+    Editor(#[from] crate::editor::EditorError),
     #[error("{0}")]
     Message(String),
     #[error("{1}")]

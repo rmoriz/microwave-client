@@ -3,9 +3,10 @@
 use std::path::PathBuf;
 
 use clap::{Args, Subcommand};
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use crate::api::url::object_path;
+use crate::commands::edit;
 use crate::commands::object_file;
 use crate::commands::{emit, list_map, CliError, Session};
 use crate::model::environment::Environment;
@@ -24,6 +25,16 @@ pub struct ShowArgs {
 
 #[derive(Debug, Args)]
 pub struct DeleteArgs {
+    pub name: String,
+}
+
+#[derive(Debug, Args)]
+pub struct EditArgs {
+    pub name: String,
+}
+
+#[derive(Debug, Args)]
+pub struct CreateArgs {
     pub name: String,
 }
 
@@ -53,6 +64,10 @@ pub enum EnvironmentCommand {
     Show(ShowArgs),
     /// Create or update environments from JSON files.
     From(FromArgs),
+    /// Create an environment in the editor.
+    Create(CreateArgs),
+    /// Edit an environment.
+    Edit(EditArgs),
     /// Delete an environment.
     Delete(DeleteArgs),
 }
@@ -64,6 +79,26 @@ pub async fn run(session: &Session, command: EnvironmentCommand) -> Result<(), C
         EnvironmentCommand::From(args) => match args.command {
             FromCommand::File(args) => from_files(session, args).await,
         },
+        EnvironmentCommand::Create(args) => {
+            let base = json!({
+                "name": args.name,
+                "description": "",
+                "default_attributes": {},
+                "override_attributes": {},
+                "cookbook_versions": {}
+            });
+            edit::create(session, "environments", "environment", &args.name, base).await
+        }
+        EnvironmentCommand::Edit(args) => {
+            edit::edit_existing(
+                session,
+                &["environments", &args.name],
+                "environment",
+                &args.name,
+                false,
+            )
+            .await
+        }
         EnvironmentCommand::Delete(args) => delete(session, &args.name).await,
     }
 }

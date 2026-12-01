@@ -6,6 +6,7 @@ use clap::{Args, Subcommand};
 use serde_json::{json, Value};
 
 use crate::api::url::object_path;
+use crate::commands::edit;
 use crate::commands::object_file;
 use crate::commands::{emit, list_map, CliError, Session};
 use crate::model::data_bag::DataBagItem;
@@ -26,6 +27,12 @@ pub struct ShowArgs {
 #[derive(Debug, Args)]
 pub struct CreateArgs {
     pub bag: String,
+}
+
+#[derive(Debug, Args)]
+pub struct EditArgs {
+    pub bag: String,
+    pub item: String,
 }
 
 #[derive(Debug, Args)]
@@ -60,6 +67,8 @@ pub enum DataBagCommand {
     Show(ShowArgs),
     /// Create a data bag.
     Create(CreateArgs),
+    /// Edit a data bag item.
+    Edit(EditArgs),
     /// Delete a data bag or a data bag item.
     Delete(DeleteArgs),
     /// Create data bag items from JSON files.
@@ -90,6 +99,7 @@ pub async fn run(session: &Session, command: DataCommand) -> Result<(), CliError
             DataBagCommand::List(args) => list_map(session, "data", args.with_uri).await,
             DataBagCommand::Show(args) => show(session, args).await,
             DataBagCommand::Create(args) => create(session, &args.bag).await,
+            DataBagCommand::Edit(args) => edit::edit_data_bag(session, &args.bag, &args.item).await,
             DataBagCommand::Delete(args) => delete(session, &args.bag, args.item.as_deref()).await,
             DataBagCommand::From(args) => match args.command {
                 FromCommand::File(args) => from_file(session, args).await,

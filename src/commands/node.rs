@@ -3,9 +3,10 @@
 use std::path::PathBuf;
 
 use clap::{Args, Subcommand};
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use crate::api::url::object_path;
+use crate::commands::edit;
 use crate::commands::object_file;
 use crate::commands::run_list;
 use crate::commands::{emit, list_map, print_value, CliError, Session};
@@ -29,6 +30,16 @@ pub struct ShowArgs {
 
 #[derive(Debug, Args)]
 pub struct DeleteArgs {
+    pub name: String,
+}
+
+#[derive(Debug, Args)]
+pub struct EditArgs {
+    pub name: String,
+}
+
+#[derive(Debug, Args)]
+pub struct CreateArgs {
     pub name: String,
 }
 
@@ -98,6 +109,10 @@ pub enum NodeCommand {
     Show(ShowArgs),
     /// Create or update a node from a JSON file.
     From(FromArgs),
+    /// Create a node in the editor.
+    Create(CreateArgs),
+    /// Edit a node.
+    Edit(EditArgs),
     /// Delete a node.
     Delete(DeleteArgs),
     /// Manage the run list.
@@ -114,6 +129,19 @@ pub async fn run(session: &Session, command: NodeCommand) -> Result<(), CliError
         NodeCommand::From(args) => match args.command {
             FromCommand::File(args) => from_file(session, args).await,
         },
+        NodeCommand::Create(args) => {
+            edit::create(
+                session,
+                "nodes",
+                "node",
+                &args.name,
+                json!({ "name": args.name }),
+            )
+            .await
+        }
+        NodeCommand::Edit(args) => {
+            edit::edit_existing(session, &["nodes", &args.name], "node", &args.name, true).await
+        }
         NodeCommand::Delete(args) => delete(session, &args.name).await,
         NodeCommand::RunList(args) => run_list_command(session, args).await,
         NodeCommand::Environment(args) => match args.command {

@@ -3,9 +3,10 @@
 use std::path::PathBuf;
 
 use clap::{Args, Subcommand};
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use crate::api::url::object_path;
+use crate::commands::edit;
 use crate::commands::object_file;
 use crate::commands::run_list;
 use crate::commands::{emit, list_map, print_value, CliError, Session};
@@ -28,6 +29,20 @@ pub struct ShowArgs {
 #[derive(Debug, Args)]
 pub struct DeleteArgs {
     pub name: String,
+}
+
+#[derive(Debug, Args)]
+pub struct EditArgs {
+    pub name: String,
+}
+
+#[derive(Debug, Args)]
+pub struct CreateArgs {
+    pub name: String,
+
+    /// The role description.
+    #[arg(long = "description")]
+    pub description: Option<String>,
 }
 
 #[derive(Debug, Args)]
@@ -86,6 +101,10 @@ pub enum RoleCommand {
     Show(ShowArgs),
     /// Create or update roles from JSON files.
     From(FromArgs),
+    /// Create a role in the editor.
+    Create(CreateArgs),
+    /// Edit a role.
+    Edit(EditArgs),
     /// Delete a role.
     Delete(DeleteArgs),
     /// Manage the run list.
@@ -100,6 +119,19 @@ pub async fn run(session: &Session, command: RoleCommand) -> Result<(), CliError
         RoleCommand::From(args) => match args.command {
             FromCommand::File(args) => from_files(session, args).await,
         },
+        RoleCommand::Create(args) => {
+            let base = json!({
+                "name": args.name,
+                "description": args.description.unwrap_or_default(),
+                "run_list": [],
+                "default_attributes": {},
+                "override_attributes": {}
+            });
+            edit::create(session, "roles", "role", &args.name, base).await
+        }
+        RoleCommand::Edit(args) => {
+            edit::edit_existing(session, &["roles", &args.name], "role", &args.name, false).await
+        }
         RoleCommand::Delete(args) => delete(session, &args.name).await,
         RoleCommand::RunList(args) => run_list_command(session, args).await,
     }

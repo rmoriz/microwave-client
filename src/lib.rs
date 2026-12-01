@@ -5,6 +5,7 @@ pub mod auth;
 pub mod cli;
 pub mod commands;
 pub mod config;
+pub mod editor;
 pub mod exit;
 pub mod model;
 pub mod render;
