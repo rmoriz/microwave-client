@@ -17,10 +17,35 @@ pub fn output(format: OutputFormat, value: &Value) -> Result<String, RenderError
     Ok(match format {
         OutputFormat::Json => format!("{}\n", serde_json::to_string_pretty(value)?),
         OutputFormat::Yaml => serde_yaml_ng::to_string(value)?,
-        OutputFormat::Pp => format!("{value:#?}\n"),
+        OutputFormat::Pp => format!("{}\n", ruby_pp(value)),
         OutputFormat::Text => text(value),
         OutputFormat::Summary => format!("{}\n", serde_json::to_string_pretty(value)?),
     })
+}
+
+/// A Ruby `pp`-style representation: hashes use `=>`, null is `nil`.
+fn ruby_pp(value: &Value) -> String {
+    match value {
+        Value::Null => "nil".to_string(),
+        Value::Bool(value) => value.to_string(),
+        Value::Number(value) => value.to_string(),
+        Value::String(value) => serde_json::to_string(value).unwrap_or_else(|_| "\"\"".to_string()),
+        Value::Array(values) => format!(
+            "[{}]",
+            values.iter().map(ruby_pp).collect::<Vec<_>>().join(", ")
+        ),
+        Value::Object(map) => format!(
+            "{{{}}}",
+            map.iter()
+                .map(|(key, value)| format!(
+                    "{} => {}",
+                    serde_json::to_string(key).unwrap_or_default(),
+                    ruby_pp(value)
+                ))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    }
 }
 
 fn text(value: &Value) -> String {

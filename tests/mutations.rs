@@ -223,6 +223,17 @@ async fn tag_create_delete_and_list() {
         .assert()
         .code(0)
         .stdout("a\n");
+
+    mwk(&server, &home, &key)
+        .args(["tag", "list", "web1", "-F", "json"])
+        .assert()
+        .code(0)
+        .stdout(
+            "[
+  \"a\"
+]
+",
+        );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -274,4 +285,47 @@ async fn data_bag_create_from_file_and_delete() {
         .args(["-y", "data", "bag", "delete", "secrets", "item1"])
         .assert()
         .code(0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn from_file_updates_an_existing_object() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/organizations/e2e/nodes/web1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(node_body(json!([]))))
+        .mount(&server)
+        .await;
+    Mock::given(method("PUT"))
+        .and(path("/organizations/e2e/nodes/web1"))
+        .and(body_partial_json(json!({"name": "web1"})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(node_body(json!([]))))
+        .mount(&server)
+        .await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (home, key) = setup(dir.path());
+    let file = dir.path().join("web1.json");
+    std::fs::write(&file, r#"{"name":"web1","run_list":[]}"#).unwrap();
+
+    mwk(&server, &home, &key)
+        .args(["node", "from", "file", file.to_str().unwrap()])
+        .assert()
+        .code(0)
+        .stdout(predicate::str::contains("Updated node[web1]"));
+
+    let requests = server.received_requests().await.unwrap();
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|request| request.method.as_str() == "PUT")
+            .count(),
+        1
+    );
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|request| request.method.as_str() == "POST")
+            .count(),
+        0
+    );
 }

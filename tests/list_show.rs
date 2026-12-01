@@ -115,11 +115,20 @@ async fn node_show_summary_and_subsets() {
         .stdout(predicate::str::contains("Environment:").not());
 
     mwk(&server, &home, &key)
-        .args(["-E", "prod", "node", "show", "web1"])
+        .args(["-E", "other", "node", "show", "web1"])
         .assert()
         .code(0)
         .stdout(predicate::str::contains("Environment: prod"))
         .stdout(predicate::str::contains("Run List:").not());
+
+    mwk(&server, &home, &key)
+        .args(["node", "show", "web1", "-a", "automatic.fqdn"])
+        .assert()
+        .code(0)
+        .stdout(
+            predicate::str::contains("automatic.fqdn")
+                .and(predicate::str::contains("web1.example")),
+        );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -243,4 +252,45 @@ async fn recipe_list_prints_sorted_names() {
         .assert()
         .code(0)
         .stdout("apache::default\nnginx::default\n");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn data_bag_show_without_an_item_lists_the_bag() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/organizations/e2e/data/secrets"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "item1": "http://chef/data/secrets/item1",
+            "item2": "http://chef/data/secrets/item2"
+        })))
+        .mount(&server)
+        .await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (home, key) = setup(dir.path());
+    mwk(&server, &home, &key)
+        .args(["data", "bag", "show", "secrets"])
+        .assert()
+        .code(0)
+        .stdout("item1\nitem2\n");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn node_list_honours_the_environment_flag() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/organizations/e2e/environments/prod/nodes"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "web1": "http://chef/nodes/web1"
+        })))
+        .mount(&server)
+        .await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (home, key) = setup(dir.path());
+    mwk(&server, &home, &key)
+        .args(["-E", "prod", "node", "list"])
+        .assert()
+        .code(0)
+        .stdout("web1\n");
 }

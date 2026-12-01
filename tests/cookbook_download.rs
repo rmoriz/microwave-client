@@ -265,3 +265,15 @@ async fn download_rejects_paths_that_escape_the_download_directory() {
     assert!(!dir.path().join("pwned").exists());
     assert!(!Path::new("/absolute/pwned").exists());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_path_looking_version_points_at_the_download_directory_flag() {
+    let server = MockServer::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (home, key) = setup(dir.path());
+    mwk(&server, &home, &key)
+        .args(["cookbook", "download", "app", "/tmp"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("-D"));
+}

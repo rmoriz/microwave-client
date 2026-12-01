@@ -31,7 +31,11 @@ pub async fn run(session: &Session, args: ConfigureArgs) -> Result<(), CliError>
     let hostname = std::env::var("HOSTNAME").unwrap_or_else(|_| "localhost".to_string());
     let default_url = format!("https://{hostname}/organizations/myorg");
     let default_name = login_name(&home);
-    let default_key = directory.join(format!("{default_name}.pem"));
+    let default_key = session
+        .config
+        .client_key
+        .clone()
+        .unwrap_or_else(|| directory.join(format!("{default_name}.pem")));
 
     let server = prompt::ask(
         "Please enter the chef server URL:",
@@ -42,18 +46,18 @@ pub async fn run(session: &Session, args: ConfigureArgs) -> Result<(), CliError>
                 .as_deref()
                 .unwrap_or(&default_url),
         ),
-        session.ui.yes,
+        session.ui.defaults,
     )?;
     let client_name = prompt::ask(
         "Please enter an existing username or clientname for the API:",
         Some(session.config.node_name.as_deref().unwrap_or(&default_name)),
-        session.ui.yes,
+        session.ui.defaults,
     )?;
     let key_default = default_key.to_string_lossy().into_owned();
     let key = prompt::ask(
         "Please enter the client key path:",
         Some(&key_default),
-        session.ui.yes,
+        session.ui.defaults,
     )?;
 
     if file.exists() && !session.confirm(&format!("Overwrite {}", file.display()), false)? {

@@ -116,3 +116,27 @@ async fn pretty_prints_indented_json_and_errors_exit_1() {
         .code(1)
         .stderr(predicate::str::contains("ERROR"));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn verbose_logs_the_request_and_pp_is_ruby_style() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/organizations/e2e/nodes/web1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({"name": "web1"})))
+        .mount(&server)
+        .await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (home, key) = setup(dir.path());
+    command(&server, &home, &key)
+        .args(["-V", "raw", "/nodes/web1"])
+        .assert()
+        .code(0)
+        .stderr(predicate::str::contains("GET").and(predicate::str::contains("/nodes/web1")));
+
+    command(&server, &home, &key)
+        .args(["raw", "-F", "pp", "/nodes/web1"])
+        .assert()
+        .code(0)
+        .stdout(predicate::str::contains("\"name\" => \"web1\""));
+}

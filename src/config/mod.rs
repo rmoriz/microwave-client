@@ -91,7 +91,7 @@ impl Default for Config {
             chef_server_url: None,
             cookbook_path: Vec::new(),
             ssl_verify_mode: SslVerifyMode::VerifyPeer,
-            verify_api_cert: true,
+            verify_api_cert: false,
             trusted_certs_dir: None,
             editor: None,
             authentication_protocol_version: "1.3".to_string(),

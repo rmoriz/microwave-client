@@ -4,8 +4,32 @@ use std::path::Path;
 
 use serde_json::Value;
 
+use crate::api::{ApiClient, ApiError};
 use crate::commands::CliError;
 use crate::exit;
+
+pub enum SaveOutcome {
+    Created(serde_json::Value),
+    Updated(serde_json::Value),
+}
+
+/// Create or update an object: PUT when it exists, POST when it does not.
+pub async fn save(
+    api: &ApiClient,
+    collection: &str,
+    object_path: &str,
+    value: &Value,
+) -> Result<SaveOutcome, CliError> {
+    match api.get_json(object_path).await {
+        Ok(_) => Ok(SaveOutcome::Updated(
+            api.put_json(object_path, value).await?,
+        )),
+        Err(ApiError::Server { status: 404, .. }) => Ok(SaveOutcome::Created(
+            api.post_json(collection, value).await?,
+        )),
+        Err(error) => Err(CliError::Api(error)),
+    }
+}
 
 /// Load a JSON object file. Ruby DSL files are rejected with exit 30.
 pub fn load(path: &Path) -> Result<Value, CliError> {

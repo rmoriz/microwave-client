@@ -11,6 +11,7 @@ use crate::commands::object_file;
 use crate::commands::run_list;
 use crate::commands::{emit, list_map, print_value, CliError, Session};
 use crate::model::node::Node;
+use serde_json::Map;
 
 #[derive(Debug, Args)]
 pub struct ListArgs {
@@ -24,8 +25,16 @@ pub struct ShowArgs {
     pub name: String,
 
     /// Show only the run list.
-    #[arg(short = 'r', long = "run-list")]
+    #[arg(short = 'r', long = "run-list", alias = "run_list")]
     pub run_list: bool,
+
+    /// Show one or more attributes (repeatable).
+    #[arg(short = 'a', long = "attribute")]
+    pub attributes: Vec<String>,
+
+    /// Character separator for nested attribute names.
+    #[arg(short = 'S', long = "field-separator", default_value = ".")]
+    pub field_separator: String,
 }
 
 #[derive(Debug, Args)]
@@ -124,7 +133,13 @@ pub enum NodeCommand {
 
 pub async fn run(session: &Session, command: NodeCommand) -> Result<(), CliError> {
     match command {
-        NodeCommand::List(args) => list_map(session, "nodes", args.with_uri).await,
+        NodeCommand::List(args) => match &session.ui.environment {
+            Some(environment) => {
+                let path = format!("environments/{environment}/nodes");
+                list_map(session, &path, args.with_uri).await
+            }
+            None => list_map(session, "nodes", args.with_uri).await,
+        },
         NodeCommand::Show(args) => show(session, args).await,
         NodeCommand::From(args) => match args.command {
             FromCommand::File(args) => from_file(session, args).await,
@@ -155,10 +170,29 @@ async fn show(session: &Session, args: ShowArgs) -> Result<(), CliError> {
     let raw = session.api().await?.get_json(&path).await?;
     let node = Node::from_value(raw.clone());
 
+    if !args.attributes.is_empty() {
+        let mut selected = Map::new();
+        for attribute in &args.attributes {
+            let path: Vec<&str> = attribute.split(&args.field_separator).collect();
+            let value = crate::model::dig(&raw, &path)
+                .cloned()
+                .unwrap_or(Value::Null);
+            selected.insert(attribute.clone(), value);
+        }
+        let selected = Value::Object(selected);
+        let mut summary = String::new();
+        if let Some(object) = selected.as_object() {
+            for (attribute, value) in object {
+                summary.push_str(&format!("{attribute}: {value}\n"));
+            }
+        }
+        return emit(session, &selected, summary);
+    }
+
     let summary = if args.run_list {
         format!("Run List: {}\n", node.run_list().join(", "))
-    } else if let Some(environment) = &session.ui.environment {
-        format!("Environment: {environment}\n")
+    } else if session.ui.environment.is_some() {
+        format!("Environment: {}\n", node.environment())
     } else {
         summarize(&node)
     };
@@ -172,8 +206,17 @@ async fn from_file(session: &Session, args: FromFileArgs) -> Result<(), CliError
         .and_then(Value::as_str)
         .ok_or_else(|| CliError::Message("the node JSON has no name".to_string()))?
         .to_string();
-    session.api().await?.post_json("nodes", &value).await?;
-    println!("Created node[{name}]");
+    let outcome = object_file::save(
+        session.api().await?,
+        "nodes",
+        &object_path(&["nodes", &name]),
+        &value,
+    )
+    .await?;
+    match outcome {
+        object_file::SaveOutcome::Created(_) => println!("Created node[{name}]"),
+        object_file::SaveOutcome::Updated(_) => println!("Updated node[{name}]"),
+    }
     Ok(())
 }
 

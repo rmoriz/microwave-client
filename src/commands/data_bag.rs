@@ -21,7 +21,7 @@ pub struct ListArgs {
 #[derive(Debug, Args)]
 pub struct ShowArgs {
     pub bag: String,
-    pub item: String,
+    pub item: Option<String>,
 }
 
 #[derive(Debug, Args)]
@@ -109,7 +109,11 @@ pub async fn run(session: &Session, command: DataCommand) -> Result<(), CliError
 }
 
 async fn show(session: &Session, args: ShowArgs) -> Result<(), CliError> {
-    let path = object_path(&["data", &args.bag, &args.item]);
+    let Some(item) = &args.item else {
+        let path = object_path(&["data", &args.bag]);
+        return list_map(session, &path, false).await;
+    };
+    let path = object_path(&["data", &args.bag, item]);
     let raw = session.api().await?.get_json(&path).await?;
     let item = DataBagItem::from_value(raw.clone());
     let summary = format!("{}\n", serde_json::to_string_pretty(&item.raw)?);
@@ -162,9 +166,17 @@ async fn from_file(session: &Session, args: FromFileArgs) -> Result<(), CliError
                 object.insert("id".to_string(), Value::String(id.clone()));
             }
         }
-        let path = object_path(&["data", &args.bag]);
-        session.api().await?.post_json(&path, &value).await?;
-        println!("Created data_bag_item[{id}]");
+        let collection = object_path(&["data", &args.bag]);
+        let object = object_path(&["data", &args.bag, &id]);
+        let outcome = object_file::save(session.api().await?, &collection, &object, &value).await?;
+        match outcome {
+            object_file::SaveOutcome::Created(_) => {
+                println!("Created data_bag_item[{id}]")
+            }
+            object_file::SaveOutcome::Updated(_) => {
+                println!("Updated data_bag_item[{id}]")
+            }
+        }
     }
     Ok(())
 }

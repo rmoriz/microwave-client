@@ -290,23 +290,28 @@ async fn check_dependencies(api: &ApiClient, cookbooks: &[Cookbook]) -> Result<(
 }
 
 async fn commit_sandbox(api: &ApiClient, uri: &str) -> Result<(), CookbookError> {
+    let mut last_error = None;
     for attempt in 0..5 {
         match api.put_json(uri, &json!({"is_completed": true})).await {
             Ok(_) => return Ok(()),
-            Err(crate::api::ApiError::Server { status: 400, .. }) if attempt < 4 => {
-                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-            }
             Err(error) => {
-                return Err(CookbookError::Invalid {
-                    path: PathBuf::from("."),
-                    message: format!("could not commit the sandbox: {error}"),
-                })
+                let retry = matches!(error, crate::api::ApiError::Server { status: 400, .. })
+                    && attempt < 4;
+                last_error = Some(error.to_string());
+                if retry {
+                    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                } else {
+                    break;
+                }
             }
         }
     }
     Err(CookbookError::Invalid {
         path: PathBuf::from("."),
-        message: "could not commit the sandbox".to_string(),
+        message: format!(
+            "could not commit the sandbox: {}",
+            last_error.unwrap_or_else(|| "unknown error".to_string())
+        ),
     })
 }
 
@@ -347,24 +352,20 @@ async fn save_manifest(
     if options.force {
         path.push_str("?force=true");
     }
-    api.put_json(&path, &body).await.map_err(|error| {
-        let message = error.to_string();
-        if message.contains("409") {
-            CookbookError::Invalid {
-                path: cookbook.directory.clone(),
-                message: format!(
-                    "Version {} of cookbook {} is frozen. Use --force to override.",
-                    cookbook.metadata.version, cookbook.metadata.name
-                ),
-            }
-        } else {
-            CookbookError::Invalid {
-                path: cookbook.directory.clone(),
-                message,
-            }
-        }
-    })?;
-    Ok(())
+    match api.put_json(&path, &body).await {
+        Ok(_) => Ok(()),
+        Err(crate::api::ApiError::Server { status: 409, .. }) => Err(CookbookError::Invalid {
+            path: cookbook.directory.clone(),
+            message: format!(
+                "Version {} of cookbook {} is frozen. Use --force to override.",
+                cookbook.metadata.version, cookbook.metadata.name
+            ),
+        }),
+        Err(error) => Err(CookbookError::Invalid {
+            path: cookbook.directory.clone(),
+            message: error.to_string(),
+        }),
+    }
 }
 
 async fn update_environment(

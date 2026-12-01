@@ -4,6 +4,7 @@ use clap::Args;
 use serde_json::{json, Map, Value};
 
 use crate::api::url::{encode_query, object_path};
+use crate::api::ApiClient;
 use crate::commands::{CliError, Session};
 use crate::render;
 
@@ -24,11 +25,11 @@ pub struct SearchArgs {
     pub id_only: bool,
 
     /// The result offset.
-    #[arg(long = "start", default_value_t = 0)]
+    #[arg(short = 'b', long = "start", default_value_t = 0)]
     pub start: u32,
 
-    /// The number of results to return.
-    #[arg(long = "rows", default_value_t = 1000)]
+    /// The page size; all pages are fetched.
+    #[arg(short = 'R', long = "rows", default_value_t = 1000)]
     pub rows: u32,
 
     /// Only return specific attributes: Label=path.with.dots,...
@@ -36,7 +37,7 @@ pub struct SearchArgs {
     pub filter_result: Option<String>,
 
     /// Show the run list.
-    #[arg(long = "run_list")]
+    #[arg(short = 'r', long = "run-list", alias = "run_list")]
     pub run_list: bool,
 }
 
@@ -47,37 +48,35 @@ pub async fn run(session: &Session, args: SearchArgs) -> Result<(), CliError> {
         .or(args.query_option.clone())
         .ok_or_else(|| CliError::Message("You must supply a search query".to_string()))?;
 
-    let base = format!(
-        "{}?q={}&start={}&rows={}",
-        object_path(&["search", &args.index]),
-        encode_query(&query),
-        args.start,
-        args.rows
-    );
-
-    let raw = match &args.filter_result {
-        Some(filter) => {
-            let body = parse_filter(filter)?;
-            session.api().await?.post_json(&base, &body).await?
-        }
-        None => session.api().await?.get_json(&base).await?,
+    let filter = match &args.filter_result {
+        Some(filter) => Some(parse_filter(filter)?),
+        None => None,
     };
+    let (total, rows) = fetch_all(
+        session.api().await?,
+        &args.index,
+        &query,
+        args.start,
+        args.rows,
+        filter.as_ref(),
+    )
+    .await?;
 
     if args.id_only {
-        for id in ids(&raw) {
+        for id in ids(&rows) {
             println!("{id}");
         }
         return Ok(());
     }
 
     if session.ui.format != crate::cli::OutputFormat::Summary {
-        print!("{}", render::output(session.ui.format, &raw)?);
+        let value = json!({"total": total, "start": args.start, "rows": rows});
+        print!("{}", render::output(session.ui.format, &value)?);
         return Ok(());
     }
 
-    let total = raw.get("total").and_then(Value::as_u64).unwrap_or(0);
     println!("{total} items found");
-    for row in rows(&raw) {
+    for row in &rows {
         let mut line = id_for(row);
         if args.run_list {
             if let Some(run_list) = row
@@ -120,16 +119,64 @@ fn parse_filter(filter: &str) -> Result<Value, CliError> {
     Ok(json!(body))
 }
 
-fn rows(raw: &Value) -> &[Value] {
-    raw.get("rows")
+/// Fetch every page of a search and return the total and all rows.
+pub async fn fetch_all(
+    api: &ApiClient,
+    index: &str,
+    query: &str,
+    start: u32,
+    page_rows: u32,
+    filter: Option<&Value>,
+) -> Result<(u64, Vec<Value>), CliError> {
+    let mut page = fetch_page(api, index, query, start, page_rows, filter).await?;
+    let mut total = page.get("total").and_then(Value::as_u64).unwrap_or(0);
+    let mut rows = page
+        .get("rows")
         .and_then(Value::as_array)
-        .map(Vec::as_slice)
-        .unwrap_or(&[])
+        .cloned()
+        .unwrap_or_default();
+    if (rows.len() as u64) > total {
+        total = rows.len() as u64;
+    }
+
+    let mut offset = start + page_rows;
+    while u64::from(offset) < total {
+        page = fetch_page(api, index, query, offset, page_rows, filter).await?;
+        let next = page
+            .get("rows")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        if next.is_empty() {
+            break;
+        }
+        rows.extend(next);
+        offset += page_rows;
+    }
+    Ok((total, rows))
 }
 
-fn ids(raw: &Value) -> Vec<String> {
-    rows(raw)
-        .iter()
+async fn fetch_page(
+    api: &ApiClient,
+    index: &str,
+    query: &str,
+    start: u32,
+    page_rows: u32,
+    filter: Option<&Value>,
+) -> Result<Value, CliError> {
+    let path = format!(
+        "{}?q={}&start={start}&rows={page_rows}",
+        object_path(&["search", index]),
+        encode_query(query)
+    );
+    match filter {
+        Some(body) => Ok(api.post_json(&path, body).await?),
+        None => Ok(api.get_json(&path).await?),
+    }
+}
+
+fn ids(rows: &[Value]) -> Vec<String> {
+    rows.iter()
         .map(|row| row.get("data").map(id_for).unwrap_or_else(|| id_for(row)))
         .collect()
 }

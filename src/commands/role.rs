@@ -161,8 +161,17 @@ async fn from_files(session: &Session, args: FromFileArgs) -> Result<(), CliErro
             .and_then(Value::as_str)
             .ok_or_else(|| CliError::Message("the role JSON has no name".to_string()))?
             .to_string();
-        session.api().await?.post_json("roles", &value).await?;
-        println!("Created role[{name}]");
+        let outcome = object_file::save(
+            session.api().await?,
+            "roles",
+            &object_path(&["roles", &name]),
+            &value,
+        )
+        .await?;
+        match outcome {
+            object_file::SaveOutcome::Created(_) => println!("Created role[{name}]"),
+            object_file::SaveOutcome::Updated(_) => println!("Updated role[{name}]"),
+        }
     }
     Ok(())
 }

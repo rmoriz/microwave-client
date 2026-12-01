@@ -185,3 +185,13 @@ fn a_negation_inside_an_ignored_directory_is_honoured() {
     assert!(paths.contains(&"tmp/keep"), "{paths:?}");
     assert!(!paths.contains(&"tmp/drop"), "{paths:?}");
 }
+
+#[test]
+fn metadata_without_name_uses_the_directory_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let cookbook = dir.path().join("inferred_name");
+    std::fs::create_dir_all(&cookbook).unwrap();
+    std::fs::write(cookbook.join("metadata.json"), r#"{"version":"1.0.0"}"#).unwrap();
+    let metadata = load_metadata(&cookbook).unwrap();
+    assert_eq!(metadata.name, "inferred_name");
+}

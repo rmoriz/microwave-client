@@ -70,7 +70,7 @@ async fn signs_get_with_protocol_1_3_and_sends_compat_headers() {
         .mount(&server)
         .await;
 
-    let client = ApiClient::new(&config(&server)).unwrap();
+    let client = ApiClient::new(&config(&server), 0).unwrap();
     let value = client.get_json("nodes/web1").await.unwrap();
     assert_eq!(value["name"], "web1");
 
@@ -104,7 +104,7 @@ async fn query_is_preserved_but_not_signed() {
         .mount(&server)
         .await;
 
-    let client = ApiClient::new(&config(&server)).unwrap();
+    let client = ApiClient::new(&config(&server), 0).unwrap();
     let value = client.get_json("search/node?q=*:*&rows=1").await.unwrap();
     assert_eq!(value["total"], 1);
 
@@ -139,7 +139,7 @@ async fn html_error_bodies_become_actionable_errors() {
         .mount(&server)
         .await;
 
-    let client = ApiClient::new(&config(&server)).unwrap();
+    let client = ApiClient::new(&config(&server), 0).unwrap();
 
     let error = client.get_json("broken").await.unwrap_err().to_string();
     assert!(error.contains("500"), "{error}");
@@ -163,7 +163,7 @@ async fn malformed_json_success_is_an_error() {
         .mount(&server)
         .await;
 
-    let client = ApiClient::new(&config(&server)).unwrap();
+    let client = ApiClient::new(&config(&server), 0).unwrap();
     let error = client.get_json("weird").await.unwrap_err().to_string();
     assert!(error.contains("not json"), "{error}");
 }
@@ -187,9 +187,9 @@ async fn missing_key_or_server_is_a_config_error() {
     let mut missing_key = config(&server);
     missing_key.client_key_contents = None;
     missing_key.client_key = None;
-    assert!(ApiClient::new(&missing_key).is_err());
+    assert!(ApiClient::new(&missing_key, 0).is_err());
 
     let mut missing_server = config(&server);
     missing_server.chef_server_url = None;
-    assert!(ApiClient::new(&missing_server).is_err());
+    assert!(ApiClient::new(&missing_server, 0).is_err());
 }

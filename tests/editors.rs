@@ -209,3 +209,36 @@ async fn role_create_uses_the_editor_and_posts() {
         .code(0)
         .stdout(predicate::str::contains("Created role[web]"));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn knife_rb_editor_is_used_when_editor_is_unset() {
+    let server = MockServer::start().await;
+    role_mock(&server).await;
+    Mock::given(method("PUT"))
+        .and(path("/organizations/e2e/roles/web"))
+        .and(body_partial_json(json!({"description": "from knife.rb"})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"name": "web"})))
+        .mount(&server)
+        .await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (home, key) = setup(dir.path());
+    let editor = editor_script(
+        dir.path(),
+        "from-config.sh",
+        "printf '{\"name\":\"web\",\"description\":\"from knife.rb\",\"run_list\":[]}' > \"$1\"",
+    );
+    let config = dir.path().join("knife.rb");
+    std::fs::write(
+        &config,
+        format!("knife[:editor] = {:?}\n", editor.to_string_lossy()),
+    )
+    .unwrap();
+
+    mwk(&server, &home, &key)
+        .env_remove("EDITOR")
+        .args(["-c", config.to_str().unwrap(), "role", "edit", "web"])
+        .assert()
+        .code(0)
+        .stdout(predicate::str::contains("Saved role[web]"));
+}

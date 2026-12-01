@@ -23,10 +23,13 @@ pub struct ApiClient {
     client_name: String,
     api_version: String,
     user_agent: String,
+    verbosity: u8,
 }
 
 impl ApiClient {
-    pub fn new(config: &Config) -> Result<Self, ApiError> {
+    pub fn new(config: &Config, verbosity: u8) -> Result<Self, ApiError> {
+        // reqwest is built with `rustls-no-provider`; install the ring provider.
+        let _ = rustls::crypto::ring::default_provider().install_default();
         let base = config
             .chef_server_url
             .as_deref()
@@ -65,8 +68,30 @@ impl ApiClient {
             .map_err(|error| ApiError::Config(format!("invalid client key: {error}")))?;
 
         let mut builder = reqwest::Client::builder();
-        if config.ssl_verify_mode == SslVerifyMode::VerifyNone {
+        let accept_invalid =
+            config.ssl_verify_mode == SslVerifyMode::VerifyNone && !config.verify_api_cert;
+        if accept_invalid {
             builder = builder.danger_accept_invalid_certs(true);
+        }
+        let no_proxy = config
+            .extra
+            .get("no_proxy")
+            .and_then(Value::as_str)
+            .and_then(reqwest::NoProxy::from_string);
+        for (key, https) in [("http_proxy", false), ("https_proxy", true)] {
+            if let Some(value) = config.extra.get(key).and_then(Value::as_str) {
+                let proxy = if https {
+                    reqwest::Proxy::https(value)
+                } else {
+                    reqwest::Proxy::http(value)
+                }
+                .map_err(|error| ApiError::Config(format!("invalid {key} {value:?}: {error}")))?;
+                let proxy = match &no_proxy {
+                    Some(no_proxy) => proxy.no_proxy(Some(no_proxy.clone())),
+                    None => proxy,
+                };
+                builder = builder.proxy(proxy);
+            }
         }
         if let Some(directory) = &config.trusted_certs_dir {
             builder = add_trusted_certs(builder, directory)?;
@@ -82,6 +107,7 @@ impl ApiClient {
             client_name,
             api_version: config.api_version.clone(),
             user_agent: format!("mwk/{}", env!("CARGO_PKG_VERSION")),
+            verbosity,
         })
     }
 
@@ -107,6 +133,19 @@ impl ApiClient {
             },
         )
         .map_err(|error| ApiError::Config(format!("could not sign request: {error}")))?;
+
+        if self.verbosity >= 1 {
+            eprintln!("{} {}", method, url);
+        }
+        if self.verbosity >= 2 {
+            eprintln!("  x-ops-sign: {}", headers.sign);
+            eprintln!("  x-ops-userid: {}", headers.user_id);
+            eprintln!("  x-ops-server-api-version: {}", self.api_version);
+        }
+        if self.verbosity >= 3 && !body_bytes.is_empty() {
+            let snippet = String::from_utf8_lossy(body_bytes);
+            eprintln!("  body: {}", snippet.chars().take(200).collect::<String>());
+        }
 
         let mut request = self
             .http

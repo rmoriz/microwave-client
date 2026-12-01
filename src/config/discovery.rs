@@ -68,6 +68,12 @@ impl Config {
             apply(&overrides_map, &locations.cwd, &mut config)?;
         }
 
+        if config.editor.is_none() {
+            if let Some(editor) = config.knife.get("editor").and_then(Value::as_str) {
+                config.editor = Some(editor.to_string());
+            }
+        }
+
         if config.node_name.is_none() {
             config.node_name = Some(login_name());
         }

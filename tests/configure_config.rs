@@ -177,3 +177,38 @@ fn config_show_and_get_render_the_effective_config() {
         .code(0)
         .stdout(predicate::str::contains("\"node_name\": \"alice\""));
 }
+
+#[test]
+fn configure_defaults_accepts_flags_without_reading_stdin() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    std::fs::create_dir_all(&home).unwrap();
+
+    mwk(&home)
+        .args([
+            "-s",
+            "https://chef.example/organizations/acme",
+            "-u",
+            "alice",
+            "-k",
+            "/keys/alice.pem",
+            "configure",
+            "--defaults",
+        ])
+        .assert()
+        .code(0);
+
+    let credentials = std::fs::read_to_string(home.join(".chef/credentials")).unwrap();
+    assert!(
+        credentials.contains("client_name     = 'alice'"),
+        "{credentials}"
+    );
+    assert!(
+        credentials.contains("client_key       = '/keys/alice.pem'"),
+        "{credentials}"
+    );
+    assert!(
+        credentials.contains("chef_server_url  = 'https://chef.example/organizations/acme'"),
+        "{credentials}"
+    );
+}

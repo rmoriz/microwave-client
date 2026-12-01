@@ -119,9 +119,9 @@ async fn fetch_writes_the_certificate_pem_into_the_trusted_directory() {
     std::fs::create_dir_all(&home).unwrap();
     let trusted = dir.path().join("trusted-fetch");
     std::fs::create_dir_all(&trusted).unwrap();
-    std::fs::write(trusted.join("server.pem"), &server.certificate).unwrap();
     let config = write_config(dir.path(), &server, &trusted);
 
+    // Fetch works even though the certificate is not trusted yet.
     mwk(&home)
         .args(["-c", config.to_str().unwrap(), "ssl", "fetch"])
         .assert()
@@ -132,4 +132,11 @@ async fn fetch_writes_the_certificate_pem_into_the_trusted_directory() {
     let contents = std::fs::read_to_string(&fetched).unwrap();
     assert!(contents.starts_with("-----BEGIN CERTIFICATE-----"));
     assert!(contents.contains("-----END CERTIFICATE-----"));
+
+    // After fetching it, the same certificate verifies.
+    mwk(&home)
+        .args(["-c", config.to_str().unwrap(), "ssl", "check"])
+        .assert()
+        .code(0)
+        .stdout(predicate::str::contains("Verified:"));
 }

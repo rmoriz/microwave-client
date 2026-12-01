@@ -88,7 +88,7 @@ pub struct DownloadArgs {
     pub version: Option<String>,
 
     /// Download the latest version.
-    #[arg(long = "latest")]
+    #[arg(short = 'N', long = "latest")]
     pub latest: bool,
 
     /// Directory to download into.
@@ -208,6 +208,13 @@ async fn show(session: &Session, args: ShowArgs) -> Result<(), CliError> {
 }
 
 async fn download(session: &Session, args: DownloadArgs) -> Result<(), CliError> {
+    if let Some(version) = &args.version {
+        if version.contains('/') || version.contains('\\') || version.starts_with('.') {
+            return Err(CliError::Message(format!(
+                "{version:?} is not a version; -d is --disable-editing here, use -D for --download-directory"
+            )));
+        }
+    }
     let directory = download::run(
         session.api().await?,
         &args.name,

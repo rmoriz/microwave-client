@@ -48,8 +48,8 @@ async fn list(session: &Session, node: &str) -> Result<(), CliError> {
     } else {
         format!("{}\n", tags.join("\n"))
     };
-    println!("{}", text.trim_end_matches('\n'));
-    Ok(())
+    let value = Value::Array(tags.into_iter().map(Value::String).collect());
+    crate::commands::emit(session, &value, text)
 }
 
 async fn mutate(

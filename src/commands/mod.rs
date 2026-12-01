@@ -32,6 +32,7 @@ pub struct Ui {
     pub verbosity: u8,
     pub color: bool,
     pub yes: bool,
+    pub defaults: bool,
     pub print_after: bool,
     pub editor: Option<String>,
     pub disable_editing: bool,
@@ -55,7 +56,9 @@ impl Session {
 
     pub async fn api(&self) -> Result<&ApiClient, CliError> {
         self.api
-            .get_or_try_init(|| async { ApiClient::new(&self.config).map_err(CliError::from) })
+            .get_or_try_init(|| async {
+                ApiClient::new(&self.config, self.ui.verbosity).map_err(CliError::from)
+            })
             .await
     }
 

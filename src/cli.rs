@@ -267,6 +267,7 @@ pub fn run() -> i32 {
         verbosity: cli.global.verbosity,
         color: cli.global.color_enabled(),
         yes: cli.global.yes,
+        defaults: cli.global.defaults,
         print_after: cli.global.print_after,
         editor: cli.global.editor.clone().or(config.editor.clone()),
         disable_editing: cli.global.disable_editing,

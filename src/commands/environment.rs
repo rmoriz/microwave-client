@@ -127,12 +127,17 @@ async fn from_files(session: &Session, args: FromFileArgs) -> Result<(), CliErro
             .and_then(Value::as_str)
             .ok_or_else(|| CliError::Message("the environment JSON has no name".to_string()))?
             .to_string();
-        session
-            .api()
-            .await?
-            .post_json("environments", &value)
-            .await?;
-        println!("Created environment[{name}]");
+        let outcome = object_file::save(
+            session.api().await?,
+            "environments",
+            &object_path(&["environments", &name]),
+            &value,
+        )
+        .await?;
+        match outcome {
+            object_file::SaveOutcome::Created(_) => println!("Created environment[{name}]"),
+            object_file::SaveOutcome::Updated(_) => println!("Updated environment[{name}]"),
+        }
     }
     Ok(())
 }

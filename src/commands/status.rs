@@ -2,10 +2,10 @@
 
 use chrono::Utc;
 use clap::Args;
-use serde_json::Value;
+use serde_json::{json, Value};
 
-use crate::api::url::{encode_query, object_path};
-use crate::commands::{CliError, Session};
+use crate::commands::search::fetch_all;
+use crate::commands::{emit, CliError, Session};
 
 #[derive(Debug, Args)]
 pub struct StatusArgs {
@@ -13,14 +13,14 @@ pub struct StatusArgs {
     pub query: Option<String>,
 
     /// Show each node's run list.
-    #[arg(long = "run_list")]
+    #[arg(short = 'r', long = "run-list", alias = "run_list")]
     pub run_list: bool,
 
-    /// Reverse the sort order.
+    /// Sort by last run time, newest first (the default is oldest first).
     #[arg(long = "sort-reverse")]
     pub sort_reverse: bool,
 
-    /// Hide nodes that have not checked in for this many minutes.
+    /// Hide nodes that checked in during the last MINS minutes.
     #[arg(long = "hide-by-mins")]
     pub hide_by_mins: Option<u64>,
 }
@@ -31,35 +31,54 @@ struct Row {
     fqdn: String,
     ip: String,
     elapsed: Option<i64>,
-    run_list: String,
+    run_list: Vec<String>,
 }
 
 pub async fn run(session: &Session, args: StatusArgs) -> Result<(), CliError> {
-    let query = args.query.clone().unwrap_or_else(|| "*:*".to_string());
-    let path = format!(
-        "{}?q={}&rows=1000",
-        object_path(&["search", "node"]),
-        encode_query(&query)
-    );
-    let raw = session.api().await?.get_json(&path).await?;
-    let now = Utc::now().timestamp();
-    let mut rows: Vec<Row> = raw
-        .get("rows")
-        .and_then(Value::as_array)
-        .map(|rows| rows.iter().map(|row| row_from(row, now)).collect())
-        .unwrap_or_default();
+    let mut query = args.query.clone().unwrap_or_else(|| "*:*".to_string());
+    if let Some(environment) = &session.ui.environment {
+        query = format!("{query} AND chef_environment:{environment}");
+    }
 
-    rows.sort_by_key(|row| row.elapsed.unwrap_or(i64::MAX));
+    let (_, rows) = fetch_all(session.api().await?, "node", &query, 0, 1000, None).await?;
+    let now = Utc::now().timestamp();
+    let mut rows: Vec<Row> = rows.iter().map(|row| row_from(row, now)).collect();
+
+    // Upstream sorts by last check-in ascending, so the stalest node is first.
+    rows.sort_by(|left, right| {
+        right
+            .elapsed
+            .unwrap_or(i64::MIN)
+            .cmp(&left.elapsed.unwrap_or(i64::MIN))
+    });
     if args.sort_reverse {
         rows.reverse();
     }
+    if let Some(minutes) = args.hide_by_mins {
+        rows.retain(|row| match row.elapsed {
+            Some(elapsed) => elapsed >= (minutes * 60) as i64,
+            None => true,
+        });
+    }
+
+    if session.ui.format != crate::cli::OutputFormat::Summary {
+        let values: Vec<Value> = rows
+            .iter()
+            .map(|row| {
+                json!({
+                    "name": row.name,
+                    "chef_environment": row.environment,
+                    "fqdn": row.fqdn,
+                    "ipaddress": row.ip,
+                    "elapsed_seconds": row.elapsed,
+                    "run_list": row.run_list,
+                })
+            })
+            .collect();
+        return emit(session, &Value::Array(values), String::new());
+    }
 
     for row in rows {
-        if let (Some(hide), Some(elapsed)) = (args.hide_by_mins, row.elapsed) {
-            if elapsed > (hide * 60) as i64 {
-                continue;
-            }
-        }
         let elapsed = match row.elapsed {
             Some(seconds) => format!("{} minutes {} seconds", seconds / 60, seconds % 60),
             None => "unknown".to_string(),
@@ -69,7 +88,7 @@ pub async fn run(session: &Session, args: StatusArgs) -> Result<(), CliError> {
             row.name, row.environment, row.fqdn, row.ip
         );
         if args.run_list && !row.run_list.is_empty() {
-            line.push_str(&format!("  {}", row.run_list));
+            line.push_str(&format!("  {}", row.run_list.join(", ")));
         }
         println!("{line}");
     }
@@ -109,8 +128,8 @@ fn row_from(row: &Value, now: i64) -> Row {
                 entries
                     .iter()
                     .filter_map(Value::as_str)
-                    .collect::<Vec<_>>()
-                    .join(", ")
+                    .map(str::to_string)
+                    .collect()
             })
             .unwrap_or_default(),
     }

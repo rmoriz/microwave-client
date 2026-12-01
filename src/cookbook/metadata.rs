@@ -41,10 +41,19 @@ pub fn load(directory: &Path) -> Result<Metadata, CookbookError> {
 
     let name = match object.get("name") {
         Some(Value::String(name)) if !name.is_empty() => name.clone(),
-        _ => {
+        Some(Value::String(_)) | None => directory
+            .file_name()
+            .and_then(|name| name.to_str())
+            .filter(|name| !name.is_empty())
+            .map(str::to_string)
+            .ok_or_else(|| CookbookError::InvalidMetadata {
+                path: path.clone(),
+                message: "name is missing and the directory has no usable name".to_string(),
+            })?,
+        Some(_) => {
             return Err(CookbookError::InvalidMetadata {
                 path: path.clone(),
-                message: "name is missing or empty".to_string(),
+                message: "name must be a string".to_string(),
             })
         }
     };
