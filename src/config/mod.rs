@@ -1,6 +1,7 @@
 //! Effective workstation configuration.
 
 pub mod credentials;
+pub mod discovery;
 pub mod knife_rb;
 
 use std::collections::BTreeMap;
@@ -56,6 +57,7 @@ pub struct Overrides {
     pub client_key: Option<PathBuf>,
     pub config_options: Vec<(String, Value)>,
     pub environment: Option<String>,
+    pub local_mode: bool,
 }
 
 /// The effective configuration for one invocation.
@@ -115,6 +117,8 @@ pub enum ConfigError {
     Toml { path: PathBuf, message: String },
     #[error("credentials file {path} does not exist")]
     CredentialsFileMissing { path: PathBuf },
+    #[error("configuration file {path} does not exist")]
+    ConfigFileMissing { path: PathBuf },
     #[error("profile {profile:?} does not exist; add it to {path}")]
     UnknownProfile { profile: String, path: PathBuf },
     #[error(
