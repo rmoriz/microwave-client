@@ -15,6 +15,7 @@ use crate::commands::raw::RawArgs;
 use crate::commands::recipe::RecipeCommand;
 use crate::commands::role::RoleCommand;
 use crate::commands::search::SearchArgs;
+use crate::commands::ssl::SslCommand;
 use crate::commands::status::StatusArgs;
 use crate::commands::tag::TagCommand;
 use crate::commands::{self, CliError, Session, Ui};
@@ -208,6 +209,11 @@ pub enum Commands {
         #[command(subcommand)]
         command: ConfigCommand,
     },
+    /// Check or fetch the server certificate.
+    Ssl {
+        #[command(subcommand)]
+        command: SslCommand,
+    },
 }
 
 pub fn run() -> i32 {
@@ -300,6 +306,7 @@ pub fn run() -> i32 {
             Commands::Cookbook { command } => commands::cookbook::run(&session, command).await,
             Commands::Configure(args) => commands::configure::run(&session, args).await,
             Commands::Config { command } => commands::config::run(&session, command).await,
+            Commands::Ssl { command } => commands::ssl::run(&session, command).await,
         }
     });
 
