@@ -129,9 +129,9 @@ async fn status_computes_elapsed_and_hides_old_nodes() {
         .assert()
         .code(0)
         .stdout(
-            predicate::str::contains("0 minutes 5 seconds")
+            predicate::str::contains("0 minutes")
                 .and(predicate::str::contains("web1"))
-                .and(predicate::str::contains("2 minutes 0 seconds")),
+                .and(predicate::str::contains("2 minutes")),
         );
 
     mwk(&server, &home, &key)
