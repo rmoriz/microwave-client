@@ -4,9 +4,12 @@ pub mod client;
 pub mod data_bag;
 pub mod environment;
 pub mod node;
+pub mod object_file;
 pub mod raw;
 pub mod recipe;
 pub mod role;
+pub mod run_list;
+pub mod tag;
 
 use serde_json::Value;
 use tokio::sync::OnceCell;
@@ -47,6 +50,26 @@ impl Session {
             .get_or_try_init(|| async { ApiClient::new(&self.config).map_err(CliError::from) })
             .await
     }
+
+    /// Ask for confirmation unless `-y/--yes` was given. The default is "no".
+    pub fn confirm(&self, prompt: &str, default: bool) -> Result<bool, CliError> {
+        if self.ui.yes {
+            return Ok(true);
+        }
+        use std::io::Write;
+        print!("{prompt} {} ", if default { "(Y/n)" } else { "(Y/N)" });
+        std::io::stdout().flush().ok();
+        let mut answer = String::new();
+        std::io::stdin()
+            .read_line(&mut answer)
+            .map_err(|error| CliError::Message(format!("could not read the answer: {error}")))?;
+        let answer = answer.trim().to_ascii_lowercase();
+        Ok(match answer.as_str() {
+            "" => default,
+            "y" | "yes" => true,
+            _ => false,
+        })
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -61,8 +84,8 @@ pub enum CliError {
     Json(#[from] serde_json::Error),
     #[error("{0}")]
     Message(String),
-    #[error("exit {0}")]
-    Exit(i32),
+    #[error("{1}")]
+    Exit(i32, String),
 }
 
 /// Print a value: a command-specific summary in `summary` format, otherwise
@@ -72,6 +95,12 @@ pub fn emit(session: &Session, value: &Value, summary: String) -> Result<(), Cli
         OutputFormat::Summary => print!("{summary}"),
         format => print!("{}", render::output(format, value)?),
     }
+    Ok(())
+}
+
+/// Print a value in the configured output format.
+pub fn print_value(session: &Session, value: &Value) -> Result<(), CliError> {
+    print!("{}", render::output(session.ui.format, value)?);
     Ok(())
 }
 

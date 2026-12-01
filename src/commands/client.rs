@@ -18,18 +18,26 @@ pub struct ShowArgs {
     pub name: String,
 }
 
+#[derive(Debug, Args)]
+pub struct DeleteArgs {
+    pub name: String,
+}
+
 #[derive(Debug, Subcommand)]
 pub enum ClientCommand {
     /// List clients.
     List(ListArgs),
     /// Show a client.
     Show(ShowArgs),
+    /// Delete a client.
+    Delete(DeleteArgs),
 }
 
 pub async fn run(session: &Session, command: ClientCommand) -> Result<(), CliError> {
     match command {
         ClientCommand::List(args) => list_map(session, "clients", args.with_uri).await,
         ClientCommand::Show(args) => show(session, args).await,
+        ClientCommand::Delete(args) => delete(session, &args.name).await,
     }
 }
 
@@ -44,4 +52,17 @@ async fn show(session: &Session, args: ShowArgs) -> Result<(), CliError> {
         client.validator()
     );
     emit(session, &raw, summary)
+}
+
+async fn delete(session: &Session, name: &str) -> Result<(), CliError> {
+    if !session.confirm(
+        &format!("Do you really want to delete client {name}?"),
+        false,
+    )? {
+        return Err(CliError::Exit(crate::exit::ERROR, String::new()));
+    }
+    let path = object_path(&["clients", name]);
+    session.api().await?.delete(&path).await?;
+    println!("Deleted client[{name}]");
+    Ok(())
 }

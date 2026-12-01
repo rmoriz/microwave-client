@@ -1,10 +1,17 @@
 //! `mwk role …`
 
+use std::path::PathBuf;
+
 use clap::{Args, Subcommand};
+use serde_json::Value;
 
 use crate::api::url::object_path;
-use crate::commands::{emit, list_map, CliError, Session};
+use crate::commands::object_file;
+use crate::commands::run_list;
+use crate::commands::{emit, list_map, print_value, CliError, Session};
 use crate::model::role::Role;
+
+type RunListChange = Box<dyn FnOnce(&mut Vec<Value>)>;
 
 #[derive(Debug, Args)]
 pub struct ListArgs {
@@ -18,18 +25,83 @@ pub struct ShowArgs {
     pub name: String,
 }
 
+#[derive(Debug, Args)]
+pub struct DeleteArgs {
+    pub name: String,
+}
+
+#[derive(Debug, Args)]
+pub struct FromArgs {
+    #[command(subcommand)]
+    pub command: FromCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum FromCommand {
+    /// Create or update roles from JSON files.
+    File(FromFileArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct FromFileArgs {
+    #[arg(required = true, num_args = 1..)]
+    pub files: Vec<PathBuf>,
+}
+
+#[derive(Debug, Args)]
+pub struct RunListArgs {
+    #[command(subcommand)]
+    pub command: RunListCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum RunListCommand {
+    /// Add entries to the run list.
+    Add(EntriesArgs),
+    /// Remove entries from the run list.
+    Remove(EntriesArgs),
+    /// Replace the run list.
+    Set(EntriesArgs),
+    /// Clear the run list.
+    Clear(ClearArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct EntriesArgs {
+    pub name: String,
+    #[arg(required = true, num_args = 1..)]
+    pub entries: Vec<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct ClearArgs {
+    pub name: String,
+}
+
 #[derive(Debug, Subcommand)]
 pub enum RoleCommand {
     /// List roles.
     List(ListArgs),
     /// Show a role.
     Show(ShowArgs),
+    /// Create or update roles from JSON files.
+    From(FromArgs),
+    /// Delete a role.
+    Delete(DeleteArgs),
+    /// Manage the run list.
+    #[command(name = "run_list")]
+    RunList(RunListArgs),
 }
 
 pub async fn run(session: &Session, command: RoleCommand) -> Result<(), CliError> {
     match command {
         RoleCommand::List(args) => list_map(session, "roles", args.with_uri).await,
         RoleCommand::Show(args) => show(session, args).await,
+        RoleCommand::From(args) => match args.command {
+            FromCommand::File(args) => from_files(session, args).await,
+        },
+        RoleCommand::Delete(args) => delete(session, &args.name).await,
+        RoleCommand::RunList(args) => run_list_command(session, args).await,
     }
 }
 
@@ -47,4 +119,76 @@ async fn show(session: &Session, args: ShowArgs) -> Result<(), CliError> {
         summary.push_str(&format!("  {entry}\n"));
     }
     emit(session, &raw, summary)
+}
+
+async fn from_files(session: &Session, args: FromFileArgs) -> Result<(), CliError> {
+    for file in args.files {
+        let value = object_file::with_name_from_path(object_file::load(&file)?, &file);
+        let name = value
+            .get("name")
+            .and_then(Value::as_str)
+            .ok_or_else(|| CliError::Message("the role JSON has no name".to_string()))?
+            .to_string();
+        session.api().await?.post_json("roles", &value).await?;
+        println!("Created role[{name}]");
+    }
+    Ok(())
+}
+
+async fn delete(session: &Session, name: &str) -> Result<(), CliError> {
+    if !session.confirm(&format!("Do you really want to delete role {name}?"), false)? {
+        return Err(CliError::Exit(crate::exit::ERROR, String::new()));
+    }
+    let path = object_path(&["roles", name]);
+    session.api().await?.delete(&path).await?;
+    println!("Deleted role[{name}]");
+    Ok(())
+}
+
+async fn run_list_command(session: &Session, args: RunListArgs) -> Result<(), CliError> {
+    let (name, change): (String, RunListChange) = match args.command {
+        RunListCommand::Add(args) => {
+            let entries = run_list::parse_entries(&args.entries);
+            (
+                args.name,
+                Box::new(move |list| run_list::add(list, &entries)),
+            )
+        }
+        RunListCommand::Remove(args) => {
+            let entries = run_list::parse_entries(&args.entries);
+            (
+                args.name,
+                Box::new(move |list| run_list::remove(list, &entries)),
+            )
+        }
+        RunListCommand::Set(args) => {
+            let entries = run_list::parse_entries(&args.entries);
+            (
+                args.name,
+                Box::new(move |list| run_list::set(list, &entries)),
+            )
+        }
+        RunListCommand::Clear(args) => (args.name, Box::new(run_list::clear)),
+    };
+
+    let path = object_path(&["roles", &name]);
+    let api = session.api().await?;
+    let mut role = api.get_json(&path).await?;
+    let list = if role.get("run_list").is_some_and(Value::is_array) {
+        role["run_list"]
+            .as_array_mut()
+            .expect("run_list is an array")
+    } else {
+        role["run_list"] = Value::Array(Vec::new());
+        role["run_list"]
+            .as_array_mut()
+            .expect("run_list is an array")
+    };
+    change(list);
+    api.put_json(&path, &role).await?;
+    println!("Saved role[{name}]");
+    if session.ui.print_after {
+        print_value(session, &role)?;
+    }
+    Ok(())
 }

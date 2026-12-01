@@ -1,8 +1,12 @@
 //! `mwk environment …`
 
+use std::path::PathBuf;
+
 use clap::{Args, Subcommand};
+use serde_json::Value;
 
 use crate::api::url::object_path;
+use crate::commands::object_file;
 use crate::commands::{emit, list_map, CliError, Session};
 use crate::model::environment::Environment;
 
@@ -18,18 +22,49 @@ pub struct ShowArgs {
     pub name: String,
 }
 
+#[derive(Debug, Args)]
+pub struct DeleteArgs {
+    pub name: String,
+}
+
+#[derive(Debug, Args)]
+pub struct FromArgs {
+    #[command(subcommand)]
+    pub command: FromCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum FromCommand {
+    /// Create or update environments from JSON files.
+    File(FromFileArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct FromFileArgs {
+    #[arg(required = true, num_args = 1..)]
+    pub files: Vec<PathBuf>,
+}
+
 #[derive(Debug, Subcommand)]
 pub enum EnvironmentCommand {
     /// List environments.
     List(ListArgs),
     /// Show an environment.
     Show(ShowArgs),
+    /// Create or update environments from JSON files.
+    From(FromArgs),
+    /// Delete an environment.
+    Delete(DeleteArgs),
 }
 
 pub async fn run(session: &Session, command: EnvironmentCommand) -> Result<(), CliError> {
     match command {
         EnvironmentCommand::List(args) => list_map(session, "environments", args.with_uri).await,
         EnvironmentCommand::Show(args) => show(session, args).await,
+        EnvironmentCommand::From(args) => match args.command {
+            FromCommand::File(args) => from_files(session, args).await,
+        },
+        EnvironmentCommand::Delete(args) => delete(session, &args.name).await,
     }
 }
 
@@ -47,4 +82,35 @@ async fn show(session: &Session, args: ShowArgs) -> Result<(), CliError> {
         summary.push_str(&format!("  {name}: {constraint}\n"));
     }
     emit(session, &raw, summary)
+}
+
+async fn from_files(session: &Session, args: FromFileArgs) -> Result<(), CliError> {
+    for file in args.files {
+        let value = object_file::with_name_from_path(object_file::load(&file)?, &file);
+        let name = value
+            .get("name")
+            .and_then(Value::as_str)
+            .ok_or_else(|| CliError::Message("the environment JSON has no name".to_string()))?
+            .to_string();
+        session
+            .api()
+            .await?
+            .post_json("environments", &value)
+            .await?;
+        println!("Created environment[{name}]");
+    }
+    Ok(())
+}
+
+async fn delete(session: &Session, name: &str) -> Result<(), CliError> {
+    if !session.confirm(
+        &format!("Do you really want to delete environment {name}?"),
+        false,
+    )? {
+        return Err(CliError::Exit(crate::exit::ERROR, String::new()));
+    }
+    let path = object_path(&["environments", name]);
+    session.api().await?.delete(&path).await?;
+    println!("Deleted environment[{name}]");
+    Ok(())
 }

@@ -11,6 +11,7 @@ use crate::commands::node::NodeCommand;
 use crate::commands::raw::RawArgs;
 use crate::commands::recipe::RecipeCommand;
 use crate::commands::role::RoleCommand;
+use crate::commands::tag::TagCommand;
 use crate::commands::{self, CliError, Session, Ui};
 use crate::config::{Config, Locations, Overrides};
 use crate::exit;
@@ -181,6 +182,11 @@ pub enum Commands {
         #[command(subcommand)]
         command: RecipeCommand,
     },
+    /// Manage node tags.
+    Tag {
+        #[command(subcommand)]
+        command: TagCommand,
+    },
 }
 
 pub fn run() -> i32 {
@@ -267,12 +273,18 @@ pub fn run() -> i32 {
             Commands::Client { command } => commands::client::run(&session, command).await,
             Commands::Data(args) => commands::data_bag::run(&session, args.command).await,
             Commands::Recipe { command } => commands::recipe::run(&session, command).await,
+            Commands::Tag { command } => commands::tag::run(&session, command).await,
         }
     });
 
     match result {
         Ok(()) => exit::OK,
-        Err(CliError::Exit(code)) => code,
+        Err(CliError::Exit(code, message)) => {
+            if !message.is_empty() {
+                eprintln!("ERROR: {message}");
+            }
+            code
+        }
         Err(error) => {
             eprintln!("ERROR: {error}");
             exit::ERROR

@@ -1,0 +1,90 @@
+//! `mwk tag …` — node tags.
+
+use clap::{Args, Subcommand};
+use serde_json::Value;
+
+use crate::api::url::object_path;
+use crate::commands::{CliError, Session};
+
+#[derive(Debug, Args)]
+pub struct ListArgs {
+    pub node: String,
+}
+
+#[derive(Debug, Args)]
+pub struct TagArgs {
+    pub node: String,
+    #[arg(required = true, num_args = 1..)]
+    pub tags: Vec<String>,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum TagCommand {
+    /// List a node's tags.
+    List(ListArgs),
+    /// Add tags to a node.
+    Create(TagArgs),
+    /// Remove tags from a node.
+    Delete(TagArgs),
+}
+
+pub async fn run(session: &Session, command: TagCommand) -> Result<(), CliError> {
+    match command {
+        TagCommand::List(args) => list(session, &args.node).await,
+        TagCommand::Create(args) => mutate(session, &args.node, &args.tags, true).await,
+        TagCommand::Delete(args) => mutate(session, &args.node, &args.tags, false).await,
+    }
+}
+
+async fn list(session: &Session, node: &str) -> Result<(), CliError> {
+    let raw = session
+        .api()
+        .await?
+        .get_json(&object_path(&["nodes", node]))
+        .await?;
+    let tags = tags(&raw);
+    let text = if tags.is_empty() {
+        String::new()
+    } else {
+        format!("{}\n", tags.join("\n"))
+    };
+    println!("{}", text.trim_end_matches('\n'));
+    Ok(())
+}
+
+async fn mutate(
+    session: &Session,
+    node: &str,
+    requested: &[String],
+    add: bool,
+) -> Result<(), CliError> {
+    let path = object_path(&["nodes", node]);
+    let api = session.api().await?;
+    let mut raw = api.get_json(&path).await?;
+    let mut current = tags(&raw);
+    if add {
+        for tag in requested {
+            if !current.contains(tag) {
+                current.push(tag.clone());
+            }
+        }
+    } else {
+        current.retain(|tag| !requested.contains(tag));
+    }
+    raw["tags"] = Value::Array(current.into_iter().map(Value::String).collect());
+    api.put_json(&path, &raw).await?;
+    println!("Saved node[{node}]");
+    Ok(())
+}
+
+fn tags(node: &Value) -> Vec<String> {
+    node.get("tags")
+        .and_then(Value::as_array)
+        .map(|tags| {
+            tags.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}

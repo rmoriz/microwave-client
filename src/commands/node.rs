@@ -1,10 +1,14 @@
 //! `mwk node …`
 
+use std::path::PathBuf;
+
 use clap::{Args, Subcommand};
 use serde_json::Value;
 
 use crate::api::url::object_path;
-use crate::commands::{emit, list_map, CliError, Session};
+use crate::commands::object_file;
+use crate::commands::run_list;
+use crate::commands::{emit, list_map, print_value, CliError, Session};
 use crate::model::node::Node;
 
 #[derive(Debug, Args)]
@@ -23,18 +27,98 @@ pub struct ShowArgs {
     pub run_list: bool,
 }
 
+#[derive(Debug, Args)]
+pub struct DeleteArgs {
+    pub name: String,
+}
+
+#[derive(Debug, Args)]
+pub struct FromArgs {
+    #[command(subcommand)]
+    pub command: FromCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum FromCommand {
+    /// Create or update a node from a JSON file.
+    File(FromFileArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct FromFileArgs {
+    pub file: PathBuf,
+}
+
+#[derive(Debug, Args)]
+pub struct RunListArgs {
+    #[command(subcommand)]
+    pub command: RunListCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum RunListCommand {
+    /// Add entries to the run list.
+    Add(EntriesArgs),
+    /// Remove entries from the run list.
+    Remove(EntriesArgs),
+    /// Replace the run list.
+    Set(EntriesArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct EntriesArgs {
+    pub name: String,
+    #[arg(required = true, num_args = 1..)]
+    pub entries: Vec<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct EnvironmentArgs {
+    #[command(subcommand)]
+    pub command: EnvironmentCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum EnvironmentCommand {
+    /// Set the node's environment.
+    Set(SetEnvironmentArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct SetEnvironmentArgs {
+    pub name: String,
+    pub environment: String,
+}
+
 #[derive(Debug, Subcommand)]
 pub enum NodeCommand {
     /// List nodes.
     List(ListArgs),
     /// Show a node.
     Show(ShowArgs),
+    /// Create or update a node from a JSON file.
+    From(FromArgs),
+    /// Delete a node.
+    Delete(DeleteArgs),
+    /// Manage the run list.
+    #[command(name = "run_list")]
+    RunList(RunListArgs),
+    /// Manage the node's environment.
+    Environment(EnvironmentArgs),
 }
 
 pub async fn run(session: &Session, command: NodeCommand) -> Result<(), CliError> {
     match command {
         NodeCommand::List(args) => list_map(session, "nodes", args.with_uri).await,
         NodeCommand::Show(args) => show(session, args).await,
+        NodeCommand::From(args) => match args.command {
+            FromCommand::File(args) => from_file(session, args).await,
+        },
+        NodeCommand::Delete(args) => delete(session, &args.name).await,
+        NodeCommand::RunList(args) => run_list_command(session, args).await,
+        NodeCommand::Environment(args) => match args.command {
+            EnvironmentCommand::Set(args) => set_environment(session, args).await,
+        },
     }
 }
 
@@ -51,6 +135,113 @@ async fn show(session: &Session, args: ShowArgs) -> Result<(), CliError> {
         summarize(&node)
     };
     emit(session, &raw, summary)
+}
+
+async fn from_file(session: &Session, args: FromFileArgs) -> Result<(), CliError> {
+    let value = object_file::with_name_from_path(object_file::load(&args.file)?, &args.file);
+    let name = value
+        .get("name")
+        .and_then(Value::as_str)
+        .ok_or_else(|| CliError::Message("the node JSON has no name".to_string()))?
+        .to_string();
+    session.api().await?.post_json("nodes", &value).await?;
+    println!("Created node[{name}]");
+    Ok(())
+}
+
+async fn delete(session: &Session, name: &str) -> Result<(), CliError> {
+    if !session.confirm(&format!("Do you really want to delete node {name}?"), false)? {
+        return Err(CliError::Exit(crate::exit::ERROR, String::new()));
+    }
+    let path = object_path(&["nodes", name]);
+    session.api().await?.delete(&path).await?;
+    println!("Deleted node[{name}]");
+    Ok(())
+}
+
+async fn run_list_command(session: &Session, args: RunListArgs) -> Result<(), CliError> {
+    match args.command {
+        RunListCommand::Add(args) => {
+            let entries = run_list::parse_entries(&args.entries);
+            mutate(
+                session,
+                &args.name,
+                |node| {
+                    run_list::add(run_list_mut(node), &entries);
+                    Ok(())
+                },
+                &format!("Saved node[{}]", args.name),
+            )
+            .await
+        }
+        RunListCommand::Remove(args) => {
+            let entries = run_list::parse_entries(&args.entries);
+            mutate(
+                session,
+                &args.name,
+                |node| {
+                    run_list::remove(run_list_mut(node), &entries);
+                    Ok(())
+                },
+                &format!("Saved node[{}]", args.name),
+            )
+            .await
+        }
+        RunListCommand::Set(args) => {
+            let entries = run_list::parse_entries(&args.entries);
+            mutate(
+                session,
+                &args.name,
+                |node| {
+                    run_list::set(run_list_mut(node), &entries);
+                    Ok(())
+                },
+                &format!("Saved node[{}]", args.name),
+            )
+            .await
+        }
+    }
+}
+
+async fn set_environment(session: &Session, args: SetEnvironmentArgs) -> Result<(), CliError> {
+    let environment = args.environment.clone();
+    mutate(
+        session,
+        &args.name,
+        move |node| {
+            node["chef_environment"] = Value::String(environment.clone());
+            Ok(())
+        },
+        &format!("Saved node[{}]", args.name),
+    )
+    .await
+}
+
+async fn mutate(
+    session: &Session,
+    name: &str,
+    change: impl FnOnce(&mut Value) -> Result<(), CliError>,
+    message: &str,
+) -> Result<(), CliError> {
+    let path = object_path(&["nodes", name]);
+    let api = session.api().await?;
+    let mut node = api.get_json(&path).await?;
+    change(&mut node)?;
+    api.put_json(&path, &node).await?;
+    println!("{message}");
+    if session.ui.print_after {
+        print_value(session, &node)?;
+    }
+    Ok(())
+}
+
+fn run_list_mut(node: &mut Value) -> &mut Vec<Value> {
+    if !node.get("run_list").is_some_and(Value::is_array) {
+        node["run_list"] = Value::Array(Vec::new());
+    }
+    node["run_list"]
+        .as_array_mut()
+        .expect("run_list is an array")
 }
 
 fn summarize(node: &Node) -> String {
