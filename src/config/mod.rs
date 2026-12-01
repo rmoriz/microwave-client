@@ -1,6 +1,7 @@
 //! Effective workstation configuration.
 
 pub mod credentials;
+pub mod knife_rb;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
