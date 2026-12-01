@@ -11,6 +11,8 @@ use crate::commands::node::NodeCommand;
 use crate::commands::raw::RawArgs;
 use crate::commands::recipe::RecipeCommand;
 use crate::commands::role::RoleCommand;
+use crate::commands::search::SearchArgs;
+use crate::commands::status::StatusArgs;
 use crate::commands::tag::TagCommand;
 use crate::commands::{self, CliError, Session, Ui};
 use crate::config::{Config, Locations, Overrides};
@@ -187,6 +189,10 @@ pub enum Commands {
         #[command(subcommand)]
         command: TagCommand,
     },
+    /// Search the server.
+    Search(SearchArgs),
+    /// Show node check-in status.
+    Status(StatusArgs),
 }
 
 pub fn run() -> i32 {
@@ -274,6 +280,8 @@ pub fn run() -> i32 {
             Commands::Data(args) => commands::data_bag::run(&session, args.command).await,
             Commands::Recipe { command } => commands::recipe::run(&session, command).await,
             Commands::Tag { command } => commands::tag::run(&session, command).await,
+            Commands::Search(args) => commands::search::run(&session, args).await,
+            Commands::Status(args) => commands::status::run(&session, args).await,
         }
     });
 

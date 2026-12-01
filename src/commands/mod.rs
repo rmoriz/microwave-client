@@ -11,6 +11,8 @@ pub mod raw;
 pub mod recipe;
 pub mod role;
 pub mod run_list;
+pub mod search;
+pub mod status;
 pub mod tag;
 
 use serde_json::Value;

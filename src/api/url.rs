@@ -9,6 +9,11 @@ pub fn object_path(segments: &[&str]) -> String {
         .join("/")
 }
 
+/// Percent-encode a query-string value.
+pub fn encode_query(value: &str) -> String {
+    encode_segment(value)
+}
+
 fn encode_segment(segment: &str) -> String {
     let mut encoded = String::with_capacity(segment.len());
     for byte in segment.as_bytes() {
