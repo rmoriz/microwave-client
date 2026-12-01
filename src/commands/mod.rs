@@ -4,6 +4,7 @@ pub mod client;
 pub mod data_bag;
 pub mod edit;
 pub mod environment;
+pub mod key;
 pub mod node;
 pub mod object_file;
 pub mod raw;

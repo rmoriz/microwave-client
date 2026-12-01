@@ -1,7 +1,7 @@
 //! RSA private-key loading and public-key helpers.
 
-use rsa::pkcs1::{DecodeRsaPrivateKey, EncodeRsaPublicKey};
-use rsa::pkcs8::{DecodePrivateKey, EncodePublicKey, LineEnding};
+use rsa::pkcs1::{DecodeRsaPrivateKey, DecodeRsaPublicKey, EncodeRsaPublicKey};
+use rsa::pkcs8::{DecodePrivateKey, DecodePublicKey, EncodePublicKey, LineEnding};
 use rsa::traits::PublicKeyParts;
 use rsa::RsaPrivateKey;
 use sha1::{Digest, Sha1};
@@ -52,8 +52,17 @@ pub fn public_pem(key: &RsaPrivateKey) -> Result<String, KeyError> {
 /// Chef's key fingerprint: lowercase SHA-1 of the PKCS#1 DER public key,
 /// colon-separated.
 pub fn fingerprint(key: &RsaPrivateKey) -> Result<String, KeyError> {
-    let der = key
-        .to_public_key()
+    fingerprint_der(&key.to_public_key())
+}
+
+/// Fingerprint a PEM public key (or a private key's public part).
+pub fn fingerprint_public_pem(pem: &str) -> Result<String, KeyError> {
+    let public = parse_public_key_pem(pem)?;
+    fingerprint_der(&public)
+}
+
+fn fingerprint_der(public: &rsa::RsaPublicKey) -> Result<String, KeyError> {
+    let der = public
         .to_pkcs1_der()
         .map_err(|error| KeyError::Invalid(error.to_string()))?;
     let digest = Sha1::digest(der.as_bytes());
@@ -62,4 +71,18 @@ pub fn fingerprint(key: &RsaPrivateKey) -> Result<String, KeyError> {
         .map(|byte| format!("{byte:02x}"))
         .collect::<Vec<_>>()
         .join(":"))
+}
+
+fn parse_public_key_pem(pem: &str) -> Result<rsa::RsaPublicKey, KeyError> {
+    let pem = pem.trim();
+    if pem.contains("BEGIN RSA PUBLIC KEY") {
+        rsa::RsaPublicKey::from_pkcs1_pem(pem).map_err(|error| KeyError::Invalid(error.to_string()))
+    } else if pem.contains("BEGIN PUBLIC KEY") {
+        rsa::RsaPublicKey::from_public_key_pem(pem)
+            .map_err(|error| KeyError::Invalid(error.to_string()))
+    } else if pem.contains("PRIVATE KEY") {
+        load_private_key(pem).map(|key| key.to_public_key())
+    } else {
+        Err(KeyError::Unsupported)
+    }
 }
