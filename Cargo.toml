@@ -16,6 +16,7 @@ base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 clap = { version = "4", features = ["derive"] }
 futures-util = "0.3"
+md-5 = "0.10"
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "stream"] }
 serde_yaml_ng = "0.10"
 tokio = { version = "1", features = ["fs", "io-util", "macros", "rt-multi-thread", "sync"] }
