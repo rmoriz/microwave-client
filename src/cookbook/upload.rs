@@ -423,23 +423,23 @@ fn version_satisfies(version: &str, constraint: &str) -> bool {
             .iter()
             .find_map(|operator| part.strip_prefix(operator).map(|rest| (*operator, rest)))
             .unwrap_or(("=", part));
-        let constraint = match parse_version(constraint.trim()) {
-            Some(constraint) => constraint,
+        let parts = match parse_version_parts(constraint.trim()) {
+            Some(parts) => parts,
             None => return true,
         };
+        let constraint = [
+            parts[0],
+            parts.get(1).copied().unwrap_or(0),
+            parts.get(2).copied().unwrap_or(0),
+        ];
         match operator {
             "~>" => {
-                version >= constraint
-                    && version
-                        < [
-                            constraint[0] + u64::from(constraint[2] == 0),
-                            if constraint[2] == 0 {
-                                0
-                            } else {
-                                constraint[1] + 1
-                            },
-                            0,
-                        ]
+                let upper = if parts.len() <= 2 {
+                    [parts[0] + 1, 0, 0]
+                } else {
+                    [parts[0], parts[1] + 1, 0]
+                };
+                version >= constraint && version < upper
             }
             ">=" => version >= constraint,
             "<=" => version <= constraint,
@@ -451,6 +451,15 @@ fn version_satisfies(version: &str, constraint: &str) -> bool {
 }
 
 fn parse_version(version: &str) -> Option<[u64; 3]> {
+    let parts = parse_version_parts(version)?;
+    Some([
+        parts[0],
+        parts.get(1).copied().unwrap_or(0),
+        parts.get(2).copied().unwrap_or(0),
+    ])
+}
+
+fn parse_version_parts(version: &str) -> Option<Vec<u64>> {
     let parts: Vec<u64> = version
         .split('.')
         .map(|part| part.parse().ok())
@@ -458,9 +467,27 @@ fn parse_version(version: &str) -> Option<[u64; 3]> {
     if parts.is_empty() || parts.len() > 3 {
         return None;
     }
-    let mut padded = [0u64; 3];
-    for (index, value) in parts.iter().enumerate() {
-        padded[index] = *value;
+    Some(parts)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::version_satisfies;
+
+    #[test]
+    fn pessimistic_constraints_bump_the_right_component() {
+        assert!(version_satisfies("1.2.0", "~> 1.2.0"));
+        assert!(version_satisfies("1.2.9", "~> 1.2.0"));
+        assert!(!version_satisfies("1.3.0", "~> 1.2.0"));
+        assert!(version_satisfies("1.9.0", "~> 1.2"));
+        assert!(!version_satisfies("2.0.0", "~> 1.2"));
     }
-    Some(padded)
+
+    #[test]
+    fn basic_constraints_and_lists() {
+        assert!(version_satisfies("2.1.0", ">= 2.0.0"));
+        assert!(!version_satisfies("1.9.9", ">= 2.0.0"));
+        assert!(version_satisfies("1.5.0", ">= 1.0.0, < 2.0.0"));
+        assert!(!version_satisfies("2.0.0", ">= 1.0.0, < 2.0.0"));
+    }
 }
