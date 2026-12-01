@@ -4,6 +4,9 @@ use std::path::PathBuf;
 
 use clap::{ArgAction, Args, CommandFactory, Parser, Subcommand, ValueEnum};
 
+use crate::commands::raw::RawArgs;
+use crate::commands::{self, CliError, Session, Ui};
+use crate::config::{Config, Locations, Overrides};
 use crate::exit;
 
 /// The upstream knife release whose behaviour mwk follows.
@@ -112,12 +115,39 @@ impl GlobalOpts {
     pub fn color_enabled(&self) -> bool {
         !self.no_color
     }
+
+    fn to_overrides(&self) -> Result<Overrides, CliError> {
+        let mut config_options = Vec::new();
+        for option in &self.config_options {
+            let Some((key, value)) = option.split_once('=') else {
+                return Err(CliError::Message(format!(
+                    "--config-option expects KEY=VALUE, got {option:?}"
+                )));
+            };
+            let value = serde_json::from_str(value)
+                .unwrap_or_else(|_| serde_json::Value::String(value.to_string()));
+            config_options.push((key.to_string(), value));
+        }
+
+        Ok(Overrides {
+            config_file: self.config.clone(),
+            profile: self.profile.clone(),
+            server_url: self.server_url.clone(),
+            node_name: self.user.clone(),
+            client_key: self.key.clone(),
+            config_options,
+            environment: self.environment.clone(),
+            local_mode: self.local_mode,
+        })
+    }
 }
 
 #[derive(Debug, Subcommand)]
 pub enum Commands {
     /// Show version information.
     Version,
+    /// Send an arbitrary signed API request.
+    Raw(RawArgs),
 }
 
 pub fn run() -> i32 {
@@ -143,16 +173,66 @@ pub fn run() -> i32 {
         return exit::OK;
     }
 
-    match cli.command {
-        Some(Commands::Version) => {
-            println!("{}", version_line());
-            exit::OK
+    let Some(command) = cli.command else {
+        eprintln!(
+            "You need to pass a sub-command (e.g., mwk SUB-COMMAND)\n\n{}",
+            Cli::command().render_usage()
+        );
+        return exit::ERROR;
+    };
+
+    let overrides = match cli.global.to_overrides() {
+        Ok(overrides) => overrides,
+        Err(error) => {
+            eprintln!("ERROR: {error}");
+            return exit::ERROR;
         }
-        None => {
-            eprintln!(
-                "You need to pass a sub-command (e.g., mwk SUB-COMMAND)\n\n{}",
-                Cli::command().render_usage()
-            );
+    };
+    let config = match Config::resolve(&Locations::from_env(), &overrides) {
+        Ok(config) => config,
+        Err(error) => {
+            eprintln!("ERROR: {error}");
+            return exit::ERROR;
+        }
+    };
+
+    let ui = Ui {
+        format: cli.global.format,
+        verbosity: cli.global.verbosity,
+        color: cli.global.color_enabled(),
+        yes: cli.global.yes,
+        print_after: cli.global.print_after,
+        editor: cli.global.editor.clone().or(config.editor.clone()),
+        disable_editing: cli.global.disable_editing,
+    };
+    let session = Session::new(config, ui);
+
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            eprintln!("ERROR: could not start the async runtime: {error}");
+            return exit::ERROR;
+        }
+    };
+
+    let result = runtime.block_on(async move {
+        match command {
+            Commands::Version => {
+                println!("{}", version_line());
+                Ok(())
+            }
+            Commands::Raw(args) => commands::raw::run(&session, args).await,
+        }
+    });
+
+    match result {
+        Ok(()) => exit::OK,
+        Err(CliError::Exit(code)) => code,
+        Err(error) => {
+            eprintln!("ERROR: {error}");
             exit::ERROR
         }
     }

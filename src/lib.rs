@@ -1,6 +1,9 @@
 //! mwk — a Rust knife client for the Chef Infra Server API.
 
+pub mod api;
 pub mod auth;
 pub mod cli;
+pub mod commands;
 pub mod config;
 pub mod exit;
+pub mod render;
