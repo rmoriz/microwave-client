@@ -175,7 +175,6 @@ struct Spanned {
 }
 
 struct Lexer<'a> {
-    source: &'a str,
     chars: Vec<char>,
     index: usize,
     line: usize,
@@ -185,7 +184,6 @@ struct Lexer<'a> {
 impl<'a> Lexer<'a> {
     fn new(source: &'a str, path: &'a Path) -> Self {
         Self {
-            source,
             chars: source.chars().collect(),
             index: 0,
             line: 1,
