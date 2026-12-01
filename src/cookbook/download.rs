@@ -34,6 +34,12 @@ pub async fn run(
             message: format!("could not load cookbook {name} {version}: {error}"),
         })?;
 
+    if !safe_component(name) || !safe_component(&version) {
+        return Err(CookbookError::Invalid {
+            path: PathBuf::from("."),
+            message: format!("unsafe cookbook name or version {name:?} {version:?}"),
+        });
+    }
     let directory = options.download_directory.join(format!("{name}-{version}"));
     if directory.exists() {
         if options.force {
