@@ -71,20 +71,35 @@ async fn mutate(
     } else {
         current.retain(|tag| !requested.contains(tag));
     }
-    raw["tags"] = Value::Array(current.into_iter().map(Value::String).collect());
+    if !raw.get("normal").is_some_and(Value::is_object) {
+        raw["normal"] = Value::Object(serde_json::Map::new());
+    }
+    raw["normal"]["tags"] = Value::Array(current.into_iter().map(Value::String).collect());
     api.put_json(&path, &raw).await?;
     println!("Saved node[{node}]");
     Ok(())
 }
 
 fn tags(node: &Value) -> Vec<String> {
-    node.get("tags")
-        .and_then(Value::as_array)
-        .map(|tags| {
-            tags.iter()
-                .filter_map(Value::as_str)
-                .map(str::to_string)
-                .collect()
-        })
-        .unwrap_or_default()
+    let read = |value: &Value| -> Vec<String> {
+        value
+            .as_array()
+            .map(|tags| {
+                tags.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let normal = node
+        .get("normal")
+        .and_then(|normal| normal.get("tags"))
+        .map(read)
+        .unwrap_or_default();
+    if normal.is_empty() {
+        node.get("tags").map(read).unwrap_or_default()
+    } else {
+        normal
+    }
 }

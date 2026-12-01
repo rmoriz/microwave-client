@@ -78,7 +78,7 @@ async fn node_show_summary_and_subsets() {
             "name": "web1",
             "chef_environment": "prod",
             "run_list": ["role[web]"],
-            "tags": ["a", "b"],
+            "normal": {"tags": ["a", "b"]},
             "automatic": {
                 "fqdn": "web1.example",
                 "ipaddress": "10.0.0.5",

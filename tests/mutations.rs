@@ -37,7 +37,7 @@ fn node_body(tags: serde_json::Value) -> serde_json::Value {
         "name": "web1",
         "chef_environment": "_default",
         "run_list": ["recipe[a]"],
-        "tags": tags
+        "normal": { "tags": tags }
     })
 }
 
@@ -206,7 +206,7 @@ async fn tag_create_delete_and_list() {
         .await;
     Mock::given(method("PUT"))
         .and(path("/organizations/e2e/nodes/web1"))
-        .and(body_partial_json(json!({"tags": ["a", "b"]})))
+        .and(body_partial_json(json!({"normal": {"tags": ["a", "b"]}})))
         .respond_with(ResponseTemplate::new(200).set_body_json(node_body(json!(["a", "b"]))))
         .mount(&server)
         .await;

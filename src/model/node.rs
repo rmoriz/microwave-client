@@ -26,7 +26,12 @@ impl Node {
     }
 
     pub fn tags(&self) -> Vec<String> {
-        strings(&self.raw, &["tags"])
+        let tags = strings(&self.raw, &["normal", "tags"]);
+        if tags.is_empty() {
+            strings(&self.raw, &["tags"])
+        } else {
+            tags
+        }
     }
 
     pub fn attribute(&self, path: &[&str]) -> Option<&Value> {

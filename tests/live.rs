@@ -253,7 +253,7 @@ fn live_workflow() {
     let downloaded = download.join("live_fixture-1.0.0/recipes/default.rb");
     assert_eq!(
         std::fs::read_to_string(&downloaded).unwrap(),
-        std::fs::read_to_string(cookbook_root.join("live/recipes/default.rb")).unwrap()
+        std::fs::read_to_string(cookbook_root.join("live_fixture/recipes/default.rb")).unwrap()
     );
 
     // Search and raw.
@@ -262,7 +262,22 @@ fn live_workflow() {
         "search",
     );
     assert!(search.contains(&node));
-    expect_success(mwk(&["raw", "/_status"]), "raw /_status");
+    let org_url = std::env::var("MW_KNIFE_IT_URL").unwrap();
+    let root = org_url
+        .split_once("/organizations/")
+        .map(|(root, _)| root)
+        .unwrap_or(&org_url);
+    let status = run(&[
+        "-s".into(),
+        root.into(),
+        "-u".into(),
+        std::env::var("MW_KNIFE_IT_CLIENT").unwrap(),
+        "-k".into(),
+        std::env::var("MW_KNIFE_IT_KEY").unwrap(),
+        "raw".into(),
+        "/_status".into(),
+    ]);
+    expect_success(status, "raw /_status");
 
     // Nodes, roles and environments are deleted by the cleanup guard.
     assert!(node_file.exists());
