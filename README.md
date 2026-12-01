@@ -4,10 +4,161 @@
 Infra Server API. It is built for the microwave stack and works against any
 conforming Chef Infra Server.
 
-The tool is named `mwk` only; it does not install a `knife` alias.
+The tool is named `mwk` only; it installs no `knife` alias and never shadows an
+existing Ruby knife.
 
-Status: v1 in progress. See `docs/superpowers/specs/2026-12-01-mwk-design.md`
-and `docs/superpowers/plans/2026-12-01-mwk-v1.md`.
+## Status
+
+v1 ("workstation minimum") covers configuration, signed requests, object CRUD,
+search, cookbook upload/download, and server certificate handling. Bootstrap,
+SSH, local mode, policyfiles, ChefFS tree commands, Supermarket, Vault, and
+server administration (users, groups, organizations, ACLs) are not implemented
+yet. See [Known gaps](#known-gaps).
+
+- Design: `docs/superpowers/specs/2026-12-01-mwk-design.md`
+- Plan: `docs/superpowers/plans/2026-12-01-mwk-v1.md`
+
+## Install
+
+```sh
+cargo install --path .
+# or
+cargo build --release   # target/release/mwk
+```
+
+Targets: Linux (x86_64, aarch64) and macOS (aarch64). Windows is out of scope
+for v1.
+
+## Quick start
+
+```sh
+mwk configure          # writes ~/.chef/credentials [default]
+mwk node list
+mwk node show web1
+mwk cookbook upload mycookbook
+mwk search node 'role:web'
+```
+
+`configure` writes a TOML profile, the same format knife 19 uses:
+
+```toml
+[default]
+client_name     = 'alice'
+client_key       = '/home/alice/.chef/alice.pem'
+chef_server_url  = 'https://chef.example/organizations/acme'
+```
+
+Profiles live in `~/.chef/credentials`; `mwk config use NAME` writes
+`~/.chef/context`. `CHEF_PROFILE`, `CHEF_CREDENTIALS_FILE`, and `KNIFE_HOME`
+are honoured like knife.
+
+## Configuration compatibility
+
+`mwk` resolves configuration like knife 19:
+
+1. command-line flags (`-c`, `--profile`, `-s`, `-u`, `-k`, `--config-option`)
+2. `~/.chef/credentials` for the active profile
+3. `config.rb`/`knife.rb` discovery: `$KNIFE_HOME`, the current directory, the
+   nearest ancestor `.chef`, then `~/.chef`
+4. `config_d_dir` files
+5. defaults: login name, `<name>.pem`/`user.pem` key discovery
+
+`knife.rb` is Ruby. `mwk` evaluates a strict subset and fails with `file:line`
+on anything else:
+
+- comments, local assignments, and `key value` calls
+- string literals (`'…'`, `"…"`, `%q`, `%Q`, `%w`) with interpolation of local
+  variables and `ENV[...]`
+- arrays and hashes of literals
+- `File.dirname(__FILE__)`, `File.join(...)`, `File.expand_path(...)`
+- `STDOUT`/`STDERR` as `log_location`
+
+Plain assignments to unknown keys are stored (Chef::Config behaviour).
+Conditionals, `require`, heredocs, blocks, and method chains are rejected.
+
+## Commands (v1)
+
+| Group | Commands |
+|---|---|
+| `configure` | interactive credentials profile |
+| `config` | `show`, `get`, `list`, `use` plus the deprecated `use-profile`, `list-profiles`, `get-profile` |
+| `node` | `list`, `show`, `create`, `edit`, `from file`, `delete`, `run_list add/remove/set`, `environment set` |
+| `role` | `list`, `show`, `create`, `edit`, `from file`, `delete`, `run_list add/remove/set/clear` |
+| `environment` | `list`, `show`, `create`, `edit`, `from file`, `delete` |
+| `client` | `list`, `show`, `create`, `edit`, `delete`, `key list/show/create/delete/edit` |
+| `data bag` | `list`, `show`, `create`, `edit`, `from file`, `delete` |
+| `cookbook` | `list`, `show`, `upload`, `download`, `delete` |
+| `search` | `search INDEX QUERY` |
+| `status` | node check-in status |
+| `raw` | arbitrary signed API request |
+| `tag` | `list`, `create`, `delete` |
+| `ssl` | `check`, `fetch` |
+| `recipe` | `list` |
+
+Global flags: `-c/--config`, `--config-option`, `-V`, `--[no-]color`,
+`-E/--environment`, `-e/--editor`, `-d/--disable-editing`, `-u/--user`,
+`-k/--key`, `-s/--server-url`, `-y/--yes`, `--defaults`, `--print-after`,
+`-F/--format summary|text|json|yaml|pp`, `--profile`, `-v/--version`.
+
+Some upstream short flags collide with globals and are long-only here:
+`--description` (role create), `--prevent-keygen`, `--key-name`,
+`--expiration-date` (key commands), `--start` (search), and
+`--include-dependencies` (cookbook upload).
+
+## Cookbooks require metadata.json
+
+`mwk` never evaluates `metadata.rb`. A cookbook must ship `metadata.json`
+(with `name` and `version`); `knife cookbook metadata` or the chef gem can
+generate it once, and it belongs in the repository. Uploads honour
+`.chefignore`/`chefignore`, use the sandbox API, verify dependencies, and can
+freeze, force, and update an environment constraint.
+
+## Signing
+
+Requests use `X-Ops-Sign` protocol 1.3 only: SHA-256 with PKCS#1 v1.5
+(DigestInfo), the standard variant. Knife's default is 1.1 for compatibility;
+1.3 is supported by modern Chef Infra and Cinc servers. `mwk` accepts
+`authentication_protocol_version` only as `"1.3"`.
+
+## Exit codes
+
+- `0` success, `--help`, `--version`
+- `1` runtime, API, and usage errors
+- `30` `from file` with an unsupported extension
+
+## Known gaps
+
+- `metadata.rb`-only cookbooks are rejected (commit a `metadata.json`).
+- `from file` accepts JSON only; `.rb` object files exit 30.
+- Config files outside the documented Ruby subset fail hard.
+- Signing is 1.3-only.
+- No bootstrap/SSH, local mode/`serve`, ChefFS (`upload`, `download`, `diff`,
+  `list`, `show`), policyfiles, Supermarket, Vault, or encrypted data bags.
+- No users, groups, organizations, ACLs, or user keys.
+- Key flags that collide with globals are long-only (see above).
+- The docker-e2e workstation and seed still run Cinc Workstation; switching
+  them to `mwk` is a follow-up milestone.
+
+## Testing
+
+```sh
+cargo test
+cargo clippy --workspace --all-targets -- -D warnings
+```
+
+Signing fixtures are generated once with `scripts/gen-signing-fixtures.rb`
+(mixlib-authentication 3.0.10) and checked in; tests do not need Ruby.
+
+The live suite is env-gated:
+
+```sh
+MW_KNIFE_IT_URL=http://127.0.0.1:8000/organizations/pivotal \
+MW_KNIFE_IT_CLIENT=pivotal \
+MW_KNIFE_IT_KEY=../microwave-server/data/pivotal.pem \
+cargo test --test live -- --nocapture
+```
+
+Without those variables it prints a skip line and passes.
 
 ## License
 
