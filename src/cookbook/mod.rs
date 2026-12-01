@@ -1,6 +1,7 @@
 //! Cookbook metadata, chefignore and manifest generation.
 
 pub mod chefignore;
+pub mod download;
 pub mod manifest;
 pub mod metadata;
 pub mod upload;
