@@ -107,3 +107,81 @@ fn broken_symlinks_are_reported() {
     assert!(error.contains("broken"), "{error}");
     assert!(error.contains("symlink"), "{error}");
 }
+
+#[test]
+fn top_level_dot_directories_and_uploaded_marker_are_skipped() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("metadata.json"),
+        r#"{"name":"dots","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    std::fs::create_dir_all(dir.path().join(".git/objects")).unwrap();
+    std::fs::write(dir.path().join(".git/config"), "secret").unwrap();
+    std::fs::create_dir_all(dir.path().join(".venv/bin")).unwrap();
+    std::fs::write(dir.path().join(".venv/bin/python"), "x").unwrap();
+    std::fs::write(dir.path().join(".uploaded-cookbook-version.json"), "{}").unwrap();
+    std::fs::write(dir.path().join("keep.txt"), "keep").unwrap();
+
+    let manifest = build_manifest(dir.path()).unwrap();
+    let paths: Vec<&str> = manifest
+        .files
+        .iter()
+        .map(|file| file.path.as_str())
+        .collect();
+    assert!(
+        !paths.iter().any(|path| path.starts_with(".git/")),
+        "{paths:?}"
+    );
+    assert!(
+        !paths.iter().any(|path| path.starts_with(".venv/")),
+        "{paths:?}"
+    );
+    assert!(
+        !paths.contains(&".uploaded-cookbook-version.json"),
+        "{paths:?}"
+    );
+    assert!(paths.contains(&"keep.txt"), "{paths:?}");
+}
+
+#[test]
+fn a_parent_chefignore_is_used_when_the_cookbook_has_none() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("chefignore"), "vendor/\n").unwrap();
+    let cookbook = root.path().join("cookbook");
+    std::fs::create_dir_all(cookbook.join("vendor")).unwrap();
+    std::fs::write(cookbook.join("vendor/lib.rb"), "x").unwrap();
+    std::fs::write(cookbook.join("keep.rb"), "x").unwrap();
+    std::fs::write(
+        cookbook.join("metadata.json"),
+        r#"{"name":"cookbook","version":"1.0.0"}"#,
+    )
+    .unwrap();
+
+    let ignore = Chefignore::from_dir(&cookbook);
+    assert!(ignore.ignored(Path::new("vendor/lib.rb")));
+    assert!(!ignore.ignored(Path::new("keep.rb")));
+}
+
+#[test]
+fn a_negation_inside_an_ignored_directory_is_honoured() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join(".chefignore"), "tmp/\n!tmp/keep\n").unwrap();
+    std::fs::create_dir_all(dir.path().join("tmp")).unwrap();
+    std::fs::write(dir.path().join("tmp/keep"), "keep").unwrap();
+    std::fs::write(dir.path().join("tmp/drop"), "drop").unwrap();
+    std::fs::write(
+        dir.path().join("metadata.json"),
+        r#"{"name":"negation","version":"1.0.0"}"#,
+    )
+    .unwrap();
+
+    let manifest = build_manifest(dir.path()).unwrap();
+    let paths: Vec<&str> = manifest
+        .files
+        .iter()
+        .map(|file| file.path.as_str())
+        .collect();
+    assert!(paths.contains(&"tmp/keep"), "{paths:?}");
+    assert!(!paths.contains(&"tmp/drop"), "{paths:?}");
+}

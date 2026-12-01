@@ -20,7 +20,13 @@ impl Chefignore {
     pub fn from_dir(directory: &Path) -> Self {
         let path = [directory.join(".chefignore"), directory.join("chefignore")]
             .into_iter()
-            .find(|path| path.is_file());
+            .find(|path| path.is_file())
+            .or_else(|| {
+                directory.ancestors().skip(1).find_map(|ancestor| {
+                    let candidate = ancestor.join("chefignore");
+                    candidate.is_file().then_some(candidate)
+                })
+            });
         let mut patterns = Vec::new();
         if let Some(path) = path {
             if let Ok(text) = std::fs::read_to_string(path) {

@@ -226,3 +226,42 @@ async fn cookbook_delete_sends_delete_and_prompts() {
         .code(0)
         .stdout(predicate::str::contains("Deleted cookbook[app"));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn download_rejects_paths_that_escape_the_download_directory() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/organizations/e2e/cookbooks/app/1.0.0"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "all_files": [
+                {"path": "../../pwned", "url": format!("{}/files/rb", server.uri())},
+                {"path": "/absolute/pwned", "url": format!("{}/files/rb", server.uri())}
+            ]
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/files/rb"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("owned"))
+        .mount(&server)
+        .await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (home, key) = setup(dir.path());
+    let download_dir = dir.path().join("downloads");
+    mwk(&server, &home, &key)
+        .args([
+            "cookbook",
+            "download",
+            "app",
+            "1.0.0",
+            "-D",
+            download_dir.to_str().unwrap(),
+        ])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("unsafe"));
+
+    assert!(!dir.path().join("pwned").exists());
+    assert!(!Path::new("/absolute/pwned").exists());
+}

@@ -49,6 +49,7 @@ fn walk(
         .collect();
     entries.sort();
 
+    let top_level = directory == root;
     for path in entries {
         let relative = path.strip_prefix(root).unwrap_or(&path);
         let metadata = std::fs::symlink_metadata(&path).map_err(|source| CookbookError::Io {
@@ -66,12 +67,20 @@ fn walk(
                 continue;
             }
         } else if metadata.is_dir() {
-            if !ignore.ignored(relative) {
+            let dot_directory = top_level
+                && path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.starts_with('.'));
+            if !dot_directory {
                 walk(root, &path, ignore, files, checksums)?;
             }
             continue;
         }
 
+        if relative == Path::new(".uploaded-cookbook-version.json") {
+            continue;
+        }
         if ignore.ignored(relative) {
             continue;
         }

@@ -1,6 +1,6 @@
 //! Cookbook download.
 
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use serde_json::Value;
 
@@ -79,7 +79,11 @@ pub async fn run(
                     path: PathBuf::from("."),
                     message: format!("manifest entry {path:?} has no url"),
                 })?;
-        let destination = directory.join(path);
+        let relative = safe_relative_path(path).ok_or_else(|| CookbookError::Invalid {
+            path: PathBuf::from("."),
+            message: format!("refusing unsafe manifest path {path:?}"),
+        })?;
+        let destination = directory.join(relative);
         if let Some(parent) = destination.parent() {
             std::fs::create_dir_all(parent).map_err(|source| CookbookError::Io {
                 path: parent.to_path_buf(),
@@ -162,6 +166,32 @@ fn parse_version(version: &str) -> [u64; 3] {
         padded[index] = part.parse().unwrap_or(0);
     }
     padded
+}
+
+fn safe_component(value: &str) -> bool {
+    !value.is_empty()
+        && value.chars().all(|character| {
+            character.is_ascii_alphanumeric() || matches!(character, '-' | '_' | '.')
+        })
+        && value != "."
+        && value != ".."
+}
+
+fn safe_relative_path(path: &str) -> Option<PathBuf> {
+    let path = Path::new(path);
+    let mut safe = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::Normal(part) => safe.push(part),
+            Component::CurDir => {}
+            Component::RootDir | Component::Prefix(_) | Component::ParentDir => return None,
+        }
+    }
+    if safe.as_os_str().is_empty() {
+        None
+    } else {
+        Some(safe)
+    }
 }
 
 pub fn directory_exists(path: &Path) -> bool {
