@@ -4,7 +4,13 @@ use std::path::PathBuf;
 
 use clap::{ArgAction, Args, CommandFactory, Parser, Subcommand, ValueEnum};
 
+use crate::commands::client::ClientCommand;
+use crate::commands::data_bag::DataArgs;
+use crate::commands::environment::EnvironmentCommand;
+use crate::commands::node::NodeCommand;
 use crate::commands::raw::RawArgs;
+use crate::commands::recipe::RecipeCommand;
+use crate::commands::role::RoleCommand;
 use crate::commands::{self, CliError, Session, Ui};
 use crate::config::{Config, Locations, Overrides};
 use crate::exit;
@@ -39,75 +45,75 @@ pub struct Cli {
 #[derive(Debug, Default, Args)]
 pub struct GlobalOpts {
     /// The configuration file to use.
-    #[arg(short = 'c', long = "config")]
+    #[arg(global = true, short = 'c', long = "config")]
     pub config: Option<PathBuf>,
 
     /// Override a single configuration option (KEY=VALUE).
-    #[arg(long = "config-option", value_name = "OPTION=VALUE")]
+    #[arg(global = true, long = "config-option", value_name = "OPTION=VALUE")]
     pub config_options: Vec<String>,
 
     /// More verbose output. Use twice or three times for more.
-    #[arg(short = 'V', long = "verbose", action = ArgAction::Count)]
+    #[arg(global = true, short = 'V', long = "verbose", action = ArgAction::Count)]
     pub verbosity: u8,
 
     /// Use colored output (default).
-    #[arg(long = "color", action = ArgAction::SetTrue)]
+    #[arg(global = true, long = "color", action = ArgAction::SetTrue)]
     pub color: bool,
 
     /// Disable colored output.
-    #[arg(long = "no-color", action = ArgAction::SetTrue)]
+    #[arg(global = true, long = "no-color", action = ArgAction::SetTrue)]
     pub no_color: bool,
 
     /// Set the Chef environment.
-    #[arg(short = 'E', long = "environment")]
+    #[arg(global = true, short = 'E', long = "environment")]
     pub environment: Option<String>,
 
     /// Set the editor to use for interactive commands.
-    #[arg(short = 'e', long = "editor")]
+    #[arg(global = true, short = 'e', long = "editor")]
     pub editor: Option<String>,
 
     /// Do not open EDITOR, just accept the data as is.
-    #[arg(short = 'd', long = "disable-editing")]
+    #[arg(global = true, short = 'd', long = "disable-editing")]
     pub disable_editing: bool,
 
     /// Chef Infra Server API client username.
-    #[arg(short = 'u', long = "user")]
+    #[arg(global = true, short = 'u', long = "user")]
     pub user: Option<String>,
 
     /// Chef Infra Server API client key.
-    #[arg(short = 'k', long = "key")]
+    #[arg(global = true, short = 'k', long = "key")]
     pub key: Option<PathBuf>,
 
     /// Chef Infra Server URL.
-    #[arg(short = 's', long = "server-url")]
+    #[arg(global = true, short = 's', long = "server-url")]
     pub server_url: Option<String>,
 
     /// Say yes to all prompts for confirmation.
-    #[arg(short = 'y', long = "yes")]
+    #[arg(global = true, short = 'y', long = "yes")]
     pub yes: bool,
 
     /// Accept default values for all questions.
-    #[arg(long = "defaults")]
+    #[arg(global = true, long = "defaults")]
     pub defaults: bool,
 
     /// Show the data after a destructive operation.
-    #[arg(long = "print-after")]
+    #[arg(global = true, long = "print-after")]
     pub print_after: bool,
 
     /// Which format to use for output.
-    #[arg(short = 'F', long = "format", value_enum, default_value_t = OutputFormat::Summary)]
+    #[arg(global = true, short = 'F', long = "format", value_enum, default_value_t = OutputFormat::Summary)]
     pub format: OutputFormat,
 
     /// The credentials profile to select.
-    #[arg(long = "profile")]
+    #[arg(global = true, long = "profile")]
     pub profile: Option<String>,
 
     /// Show version information.
-    #[arg(short = 'v', long = "version")]
+    #[arg(global = true, short = 'v', long = "version")]
     pub version: bool,
 
     /// Point knife commands at a local repository instead of a server.
-    #[arg(short = 'z', long = "local-mode")]
+    #[arg(global = true, short = 'z', long = "local-mode")]
     pub local_mode: bool,
 }
 
@@ -148,6 +154,33 @@ pub enum Commands {
     Version,
     /// Send an arbitrary signed API request.
     Raw(RawArgs),
+    /// Manage nodes.
+    Node {
+        #[command(subcommand)]
+        command: NodeCommand,
+    },
+    /// Manage roles.
+    Role {
+        #[command(subcommand)]
+        command: RoleCommand,
+    },
+    /// Manage environments.
+    Environment {
+        #[command(subcommand)]
+        command: EnvironmentCommand,
+    },
+    /// Manage clients.
+    Client {
+        #[command(subcommand)]
+        command: ClientCommand,
+    },
+    /// Manage data bags.
+    Data(DataArgs),
+    /// List recipes known to the server.
+    Recipe {
+        #[command(subcommand)]
+        command: RecipeCommand,
+    },
 }
 
 pub fn run() -> i32 {
@@ -204,6 +237,7 @@ pub fn run() -> i32 {
         print_after: cli.global.print_after,
         editor: cli.global.editor.clone().or(config.editor.clone()),
         disable_editing: cli.global.disable_editing,
+        environment: cli.global.environment.clone(),
     };
     let session = Session::new(config, ui);
 
@@ -225,6 +259,14 @@ pub fn run() -> i32 {
                 Ok(())
             }
             Commands::Raw(args) => commands::raw::run(&session, args).await,
+            Commands::Node { command } => commands::node::run(&session, command).await,
+            Commands::Role { command } => commands::role::run(&session, command).await,
+            Commands::Environment { command } => {
+                commands::environment::run(&session, command).await
+            }
+            Commands::Client { command } => commands::client::run(&session, command).await,
+            Commands::Data(args) => commands::data_bag::run(&session, args.command).await,
+            Commands::Recipe { command } => commands::recipe::run(&session, command).await,
         }
     });
 
