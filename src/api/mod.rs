@@ -176,6 +176,34 @@ impl ApiClient {
         }
     }
 
+    /// Upload bytes to a presigned sandbox URL. These requests are not signed.
+    pub async fn put_bytes_unsigned(
+        &self,
+        url: &str,
+        bytes: &[u8],
+        content_md5: &str,
+    ) -> Result<(), ApiError> {
+        let response = self
+            .http
+            .put(url)
+            .header("content-type", "application/x-binary")
+            .header("content-md5", content_md5)
+            .header("accept", "application/json")
+            .body(bytes.to_vec())
+            .send()
+            .await
+            .map_err(|source| ApiError::Transport {
+                url: url.to_string(),
+                source,
+            })?;
+        let status = response.status().as_u16();
+        if !(200..300).contains(&status) {
+            let bytes = response.bytes().await.unwrap_or_default();
+            return Err(ApiError::from_response(status, &bytes));
+        }
+        Ok(())
+    }
+
     /// Stream an absolute URL (a presigned bookshelf URL) to a file.
     pub async fn stream_to(&self, url: &str, destination: &Path) -> Result<(), ApiError> {
         let response = self

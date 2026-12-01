@@ -1,6 +1,7 @@
 //! Command dispatch and shared command state.
 
 pub mod client;
+pub mod cookbook;
 pub mod data_bag;
 pub mod edit;
 pub mod environment;
@@ -84,6 +85,8 @@ pub enum CliError {
     Api(#[from] ApiError),
     #[error("{0}")]
     Render(#[from] RenderError),
+    #[error("{0}")]
+    Cookbook(#[from] crate::cookbook::CookbookError),
     #[error("{0}")]
     Json(#[from] serde_json::Error),
     #[error("{0}")]

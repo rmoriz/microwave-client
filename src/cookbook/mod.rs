@@ -3,6 +3,7 @@
 pub mod chefignore;
 pub mod manifest;
 pub mod metadata;
+pub mod upload;
 
 pub use chefignore::Chefignore;
 pub use manifest::{build as build_manifest, Manifest, ManifestFile};

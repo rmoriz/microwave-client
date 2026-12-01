@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use clap::{ArgAction, Args, CommandFactory, Parser, Subcommand, ValueEnum};
 
 use crate::commands::client::ClientCommand;
+use crate::commands::cookbook::CookbookCommand;
 use crate::commands::data_bag::DataArgs;
 use crate::commands::environment::EnvironmentCommand;
 use crate::commands::node::NodeCommand;
@@ -193,6 +194,11 @@ pub enum Commands {
     Search(SearchArgs),
     /// Show node check-in status.
     Status(StatusArgs),
+    /// Manage cookbooks.
+    Cookbook {
+        #[command(subcommand)]
+        command: CookbookCommand,
+    },
 }
 
 pub fn run() -> i32 {
@@ -282,6 +288,7 @@ pub fn run() -> i32 {
             Commands::Tag { command } => commands::tag::run(&session, command).await,
             Commands::Search(args) => commands::search::run(&session, args).await,
             Commands::Status(args) => commands::status::run(&session, args).await,
+            Commands::Cookbook { command } => commands::cookbook::run(&session, command).await,
         }
     });
 
