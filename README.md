@@ -16,19 +16,23 @@ existing Ruby knife.
 | `microwave-client-api` | Signed HTTP client, URL encoding, API errors |
 | `microwave-client-cookbook` | `metadata.json`, chefignore, manifest, upload/download |
 | `microwave-client-bastion` | SSH ControlMaster tunnel, state, `/_status` probe |
+| `microwave-client-bootstrap` | Cinc bootstrap script rendering and OpenSSH runner |
 | `microwave-client` | CLI, commands, models, editor, render, binary `mwc` |
 
 ## Status
 
 v1 ("workstation minimum") covers configuration, signed requests, object CRUD,
-search, cookbook upload/download, and server certificate handling. Bootstrap,
-SSH, local mode, policyfiles, ChefFS tree commands, Supermarket, Vault, and
-server administration (users, groups, organizations, ACLs) are not implemented
-yet. See [Known gaps](#known-gaps).
+search, cookbook upload/download, and server certificate handling. Bootstrap
+over SSH is implemented for Linux/Cinc. Local mode, policyfiles, ChefFS tree
+commands, Supermarket, Vault, `knife ssh`, and server administration (users,
+groups, organizations, ACLs) are not implemented yet. See
+[Known gaps](#known-gaps).
 
 - Design: `docs/superpowers/specs/2026-12-01-mwc-design.md`
 - Plan: `docs/superpowers/plans/2026-12-01-mwc-v1.md`
 - Bastion design: `docs/superpowers/specs/2026-12-02-mwc-bastion-design.md`
+- Bootstrap design: `docs/superpowers/specs/2026-12-02-mwc-bootstrap-design.md`
+- Bootstrap plan: `docs/superpowers/plans/2026-12-02-mwc-bootstrap.md`
 
 ## Install
 
@@ -150,6 +154,7 @@ credentials profile. A malformed file fails with its path.
 | `tag` | `list`, `create`, `delete` |
 | `ssl` | `check`, `fetch` |
 | `bastion` | `start [--timeout SECONDS]`, `status`, `stop` |
+| `bootstrap` | Cinc bootstrap over SSH (`-N`, `-x`, `-r`, `--secret-file`, …) |
 | `recipe` | `list` |
 
 Global flags: `-c/--config`, `--config-option`, `-V`, `--[no-]color`,
@@ -163,6 +168,31 @@ Some upstream short flags collide with globals and are long-only here:
 and `--sort-reverse` (status; `-s` is `--server-url`). `cookbook download`
 takes `-D/--download-directory` and `-N/--latest`; `-d` is always
 `--disable-editing`.
+
+## Bootstrap
+
+`mwc bootstrap [USER@]HOST` creates a Cinc client and node through the API,
+writes the client key and configuration on the target over OpenSSH, installs
+Cinc only, and runs `cinc-client` once:
+
+```sh
+mwc bootstrap -N web1 -x rmoriz -G chef.moriz.net \
+  -r 'role[base]' --secret-file ~/.chef/encrypted_data_bag_secret 100.103.0.10
+```
+
+- Only Cinc is installed (`cinc-client`, `/etc/cinc`, `-P cinc`); Chef Infra
+  Client and license activation are not supported.
+- The configured data bag secret is copied to
+  `/etc/cinc/encrypted_data_bag_secret` with mode 0600 and referenced from
+  `client.rb`. `--secret-file` overrides `knife[:secret_file]`.
+- Key/agent SSH auth and passwordless sudo are required. Use `-i`, `-p`, `-A`,
+  and `-J` as with OpenSSH; `TARGET` without `user@` is passed through so
+  `~/.ssh/config` can resolve user, port, identity, and jump host.
+- `-y` answers the node/client overwrite prompts and also allows replacing a
+  different existing node identity in `/etc/cinc/client.rb`.
+- Install settings come from `knife[:bootstrap_url]`,
+  `knife[:bootstrap_version]`, `knife[:bootstrap_preinstall_command]`, and
+  `knife[:bootstrap_install_command]` when the matching flags are absent.
 
 ## Cookbooks require metadata.json
 
@@ -256,8 +286,10 @@ Requests use `X-Ops-Sign` protocol 1.3 only: SHA-256 with PKCS#1 v1.5
 - `from file` accepts JSON only; `.rb` object files exit 30.
 - Config files outside the documented Ruby subset fail hard.
 - Signing is 1.3-only.
-- No bootstrap/SSH, local mode/`serve`, ChefFS (`upload`, `download`, `diff`,
+- No `knife ssh`, local mode/`serve`, ChefFS (`upload`, `download`, `diff`,
   `list`, `show`), policyfiles, Supermarket, Vault, or encrypted data bags.
+- Bootstrap is Linux/Cinc only: no Windows/WinRM, no Chef Infra Client, no
+  license activation, no password SSH, and no sudo password.
 - No users, groups, organizations, ACLs, or user keys.
 - Key flags that collide with globals are long-only (see above).
 - The docker-e2e workstation and seed still run Cinc Workstation; switching
