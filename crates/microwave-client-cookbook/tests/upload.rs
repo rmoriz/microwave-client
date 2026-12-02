@@ -261,6 +261,101 @@ async fn environment_must_be_an_object_with_cookbook_versions() {
 }
 
 #[tokio::test]
+async fn no_cookbooks_is_an_error() {
+    let server = MockServer::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let mut opts = options(dir.path(), "none");
+    opts.all = true;
+    let error = run(&client(&server), &opts).await.unwrap_err().to_string();
+    assert!(error.contains("no cookbooks"), "{error}");
+}
+
+#[tokio::test]
+async fn sandbox_creation_failure_is_an_error() {
+    let server = MockServer::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    cookbook(dir.path(), "simple", "{}");
+    Mock::given(method("POST"))
+        .and(path("/organizations/e2e/sandboxes"))
+        .respond_with(ResponseTemplate::new(500).set_body_string("boom"))
+        .mount(&server)
+        .await;
+    let error = run(&client(&server), &options(dir.path(), "simple"))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("sandbox"), "{error}");
+}
+
+#[tokio::test]
+async fn sandbox_commit_failure_is_an_error() {
+    let server = MockServer::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    cookbook(dir.path(), "simple", "{}");
+    sandbox(&server, json!({})).await;
+    Mock::given(method("PUT"))
+        .and(path("/sandboxes/1"))
+        .respond_with(ResponseTemplate::new(500).set_body_string("boom"))
+        .mount(&server)
+        .await;
+    let error = run(&client(&server), &options(dir.path(), "simple"))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("commit the sandbox"), "{error}");
+}
+
+#[tokio::test]
+async fn manifest_put_failure_is_an_error() {
+    let server = MockServer::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    cookbook(dir.path(), "simple", "{}");
+    sandbox(&server, json!({})).await;
+    Mock::given(method("PUT"))
+        .and(path("/sandboxes/1"))
+        .respond_with(ResponseTemplate::new(200))
+        .mount(&server)
+        .await;
+    Mock::given(method("PUT"))
+        .and(path("/organizations/e2e/cookbooks/simple/1.0.0"))
+        .respond_with(ResponseTemplate::new(500).set_body_string("boom"))
+        .mount(&server)
+        .await;
+    let error = run(&client(&server), &options(dir.path(), "simple"))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("500"), "{error}");
+}
+
+#[tokio::test]
+async fn environment_get_failure_is_an_error() {
+    let server = MockServer::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    cookbook(dir.path(), "simple", "{}");
+    sandbox(&server, json!({})).await;
+    Mock::given(method("PUT"))
+        .and(path("/sandboxes/1"))
+        .respond_with(ResponseTemplate::new(200))
+        .mount(&server)
+        .await;
+    Mock::given(method("PUT"))
+        .and(path("/organizations/e2e/cookbooks/simple/1.0.0"))
+        .respond_with(ResponseTemplate::new(201).set_body_json(json!({})))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/organizations/e2e/environments/prod"))
+        .respond_with(ResponseTemplate::new(500).set_body_string("boom"))
+        .mount(&server)
+        .await;
+    let mut opts = options(dir.path(), "simple");
+    opts.environment = Some("prod".into());
+    let error = run(&client(&server), &opts).await.unwrap_err().to_string();
+    assert!(error.contains("environment"), "{error}");
+}
+
+#[tokio::test]
 async fn dependency_check_rejects_a_missing_constraint() {
     let server = MockServer::start().await;
     let dir = tempfile::tempdir().unwrap();
