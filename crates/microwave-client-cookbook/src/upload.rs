@@ -27,6 +27,7 @@ pub struct UploadOptions {
     pub concurrency: usize,
 }
 
+#[derive(Debug)]
 struct Cookbook {
     directory: PathBuf,
     metadata: Metadata,
@@ -477,7 +478,33 @@ fn parse_version_parts(version: &str) -> Option<Vec<u64>> {
 
 #[cfg(test)]
 mod tests {
-    use super::version_satisfies;
+    use super::*;
+    use std::fs;
+
+    fn cookbook(root: &std::path::Path, name: &str, version: &str, dependencies: &str) -> PathBuf {
+        let directory = root.join(name);
+        fs::create_dir_all(&directory).unwrap();
+        fs::write(
+            directory.join("metadata.json"),
+            format!(r#"{{"name":"{name}","version":"{version}","dependencies":{dependencies}}}"#),
+        )
+        .unwrap();
+        directory
+    }
+
+    fn options(root: &std::path::Path) -> UploadOptions {
+        UploadOptions {
+            cookbook_paths: vec![root.to_path_buf()],
+            names: Vec::new(),
+            all: false,
+            freeze: false,
+            force: false,
+            include_dependencies: false,
+            check_dependencies: false,
+            environment: None,
+            concurrency: 1,
+        }
+    }
 
     #[test]
     fn pessimistic_constraints_bump_the_right_component() {
@@ -494,5 +521,90 @@ mod tests {
         assert!(!version_satisfies("1.9.9", ">= 2.0.0"));
         assert!(version_satisfies("1.5.0", ">= 1.0.0, < 2.0.0"));
         assert!(!version_satisfies("2.0.0", ">= 1.0.0, < 2.0.0"));
+        assert!(version_satisfies("1.0.0", "= 1.0.0"));
+        assert!(version_satisfies("1.0.0", "1.0.0"));
+        assert!(version_satisfies("1.0.0", "> 0.9.0"));
+        assert!(version_satisfies("1.0.0", "<= 1.0.0"));
+        assert!(!version_satisfies("1.0.0", "< 1.0.0"));
+        assert!(!version_satisfies("not-a-version", ">= 1.0.0"));
+        assert!(version_satisfies("1.0.0", ""));
+    }
+
+    #[test]
+    fn version_parts_accept_one_to_three_numbers() {
+        assert_eq!(parse_version("1"), Some([1, 0, 0]));
+        assert_eq!(parse_version("1.2"), Some([1, 2, 0]));
+        assert_eq!(parse_version("1.2.3"), Some([1, 2, 3]));
+        assert_eq!(parse_version("1.2.3.4"), None);
+        assert_eq!(parse_version("1.x"), None);
+        assert_eq!(parse_version(""), None);
+    }
+
+    #[test]
+    fn discover_handles_all_named_and_missing_cookbooks() {
+        let dir = tempfile::tempdir().unwrap();
+        cookbook(dir.path(), "a", "1.0.0", r#"{"b":">= 1.0.0"}"#);
+        cookbook(dir.path(), "b", "1.0.0", "{}");
+
+        let mut all = options(dir.path());
+        all.all = true;
+        assert_eq!(discover(&all).unwrap().len(), 2);
+
+        let mut named = options(dir.path());
+        named.names = vec!["a".into()];
+        assert_eq!(discover(&named).unwrap().len(), 1);
+
+        let mut missing = options(dir.path());
+        missing.names = vec!["missing".into()];
+        let error = discover(&missing).unwrap_err().to_string();
+        assert!(error.contains("could not find cookbook"), "{error}");
+
+        let mut missing_metadata = options(dir.path());
+        fs::create_dir(dir.path().join("empty")).unwrap();
+        missing_metadata.names = vec!["empty".into()];
+        let error = discover(&missing_metadata).unwrap_err().to_string();
+        assert!(error.contains("metadata.json"), "{error}");
+
+        let mut bad_root = options(dir.path());
+        bad_root.cookbook_paths = vec![dir.path().join("missing-root")];
+        assert!(discover(&bad_root).is_err());
+    }
+
+    #[test]
+    fn include_dependencies_walks_the_dependency_graph() {
+        let dir = tempfile::tempdir().unwrap();
+        cookbook(dir.path(), "a", "1.0.0", r#"{"b":">= 1.0.0"}"#);
+        cookbook(dir.path(), "b", "1.0.0", r#"{"c":">= 1.0.0"}"#);
+        cookbook(dir.path(), "c", "1.0.0", "{}");
+
+        let mut opts = options(dir.path());
+        opts.names = vec!["a".into()];
+        let mut cookbooks = discover(&opts).unwrap();
+        include_dependencies(&mut cookbooks, &opts.cookbook_paths).unwrap();
+        let names: BTreeSet<&str> = cookbooks
+            .iter()
+            .map(|cookbook| cookbook.metadata.name.as_str())
+            .collect();
+        assert_eq!(names, BTreeSet::from(["a", "b", "c"]));
+
+        let mut missing = options(dir.path());
+        missing.names = vec!["a".into()];
+        fs::remove_dir_all(dir.path().join("c")).unwrap();
+        let mut cookbooks = discover(&missing).unwrap();
+        let error = include_dependencies(&mut cookbooks, &missing.cookbook_paths)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("dependency"), "{error}");
+    }
+
+    #[test]
+    fn find_directory_requires_metadata() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(find_directory(&[dir.path().to_path_buf()], "missing").is_none());
+        let directory = cookbook(dir.path(), "found", "1.0.0", "{}");
+        assert_eq!(
+            find_directory(&[dir.path().to_path_buf()], "found"),
+            Some(directory)
+        );
     }
 }

@@ -635,6 +635,24 @@ mod tests {
         ));
     }
 
+    #[tokio::test]
+    async fn probe_requires_a_server_url() {
+        assert!(matches!(
+            probe_status(&Config::default(), 1).await,
+            Err(BastionError::MissingServerUrl)
+        ));
+    }
+
+    #[tokio::test]
+    async fn probe_rejects_an_invalid_server_url() {
+        let config = Config {
+            chef_server_url: Some("not a url".into()),
+            ..Config::default()
+        };
+        let error = probe_status(&config, 1).await.unwrap_err().to_string();
+        assert!(error.contains("chef_server_url"), "{error}");
+    }
+
     #[test]
     fn malformed_state_is_ignored() {
         let dir = tempfile::tempdir().unwrap();
