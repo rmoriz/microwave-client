@@ -181,10 +181,12 @@ top-level `secret` / `secret_file` in the config file. A config that sets both
   Always PUT, matching the current data bag edit. `--print-after` prints the
   plaintext item that was saved.
 - **from file**: for each file, add the `id` from the filename as today. If the
-  item is already fully encrypted, save it unchanged (even with `--encrypt`).
-  If it is mixed (some envelope values, some plaintext), fail before the API
+  item is already fully encrypted, do not re-encrypt it (even with `--encrypt`)
+  but still create/update it on the server with exactly the file's payload. If
+  it is mixed (some envelope values, some plaintext), fail before the API
   write. Otherwise encrypt when requested, then create/update it. A folder is
-  processed in sorted order as today.
+  processed in sorted order as today. "Unchanged" therefore means the payload,
+  not skipping the upload.
 - **messages**: `Encrypting data bag using provided secret.`,
   `Encrypted data bag detected, decrypting with provided secret.`,
   `Encrypted data bag detected, but no secret provided for decoding. Displaying
