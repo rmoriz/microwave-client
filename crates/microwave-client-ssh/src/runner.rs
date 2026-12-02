@@ -1,0 +1,102 @@
+//! Concurrent per-host OpenSSH execution.
+
+use std::process::Stdio;
+
+use futures_util::future::join_all;
+use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
+use tokio::process::Command;
+
+use super::{ssh_argv, ssh_binary, Host, SshSettings};
+
+#[derive(Debug, Default)]
+pub struct RunOutcome {
+    pub status: i32,
+    pub failed: usize,
+}
+
+pub async fn run(hosts: &[Host], settings: &SshSettings, command: &str) -> RunOutcome {
+    let binary = ssh_binary();
+    let width = hosts
+        .iter()
+        .map(|host| host.prefix.chars().count())
+        .max()
+        .unwrap_or(0);
+    let concurrency = settings.concurrency.max(1);
+    let mut outcome = RunOutcome::default();
+
+    for chunk in hosts.chunks(concurrency) {
+        let codes = join_all(
+            chunk
+                .iter()
+                .map(|host| run_one(&binary, host, settings, command, width)),
+        )
+        .await;
+        let mut chunk_failed = false;
+        for code in codes {
+            if code != 0 {
+                outcome.failed += 1;
+                chunk_failed = true;
+            }
+            outcome.status = outcome.status.max(code);
+        }
+        if settings.exit_on_error && chunk_failed {
+            break;
+        }
+    }
+    outcome
+}
+
+async fn run_one(
+    binary: &str,
+    host: &Host,
+    settings: &SshSettings,
+    command: &str,
+    width: usize,
+) -> i32 {
+    let argv = ssh_argv(host, settings, command);
+    let child = Command::new(binary)
+        .args(&argv)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn();
+    let mut child = match child {
+        Ok(child) => child,
+        Err(error) => {
+            eprintln!("{}: could not run {binary}: {error}", host.prefix);
+            return 255;
+        }
+    };
+    let Some(stdout) = child.stdout.take() else {
+        eprintln!("{}: ssh stdout is unavailable", host.prefix);
+        return 255;
+    };
+    let Some(stderr) = child.stderr.take() else {
+        eprintln!("{}: ssh stderr is unavailable", host.prefix);
+        return 255;
+    };
+    let prefix = format!("{:<width$} ", host.prefix, width = width);
+    let out_task = tokio::spawn(print_lines(stdout, prefix.clone(), false));
+    let err_task = tokio::spawn(print_lines(stderr, prefix, true));
+    let status = child
+        .wait()
+        .await
+        .map(|status| status.code().unwrap_or(255))
+        .unwrap_or(255);
+    let _ = out_task.await;
+    let _ = err_task.await;
+    status
+}
+
+async fn print_lines<R>(reader: R, prefix: String, stderr: bool)
+where
+    R: AsyncRead + Unpin,
+{
+    let mut lines = BufReader::new(reader).lines();
+    while let Ok(Some(line)) = lines.next_line().await {
+        if stderr {
+            eprintln!("{prefix}{line}");
+        } else {
+            println!("{prefix}{line}");
+        }
+    }
+}
