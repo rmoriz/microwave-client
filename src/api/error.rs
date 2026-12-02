@@ -8,6 +8,10 @@ pub enum ApiError {
     Config(String),
     #[error("request to {url} failed: {source}")]
     Transport { url: String, source: reqwest::Error },
+    #[error(
+        "request to {url} failed: {source}\nIs the bastion tunnel running? Start it with `mwk bastion start`."
+    )]
+    TransportBastion { url: String, source: reqwest::Error },
     #[error("HTTP {status}: {message}")]
     Server { status: u16, message: String },
     #[error("invalid JSON response from {path}: {message}: {snippet}")]

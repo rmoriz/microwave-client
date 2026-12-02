@@ -24,6 +24,7 @@ pub struct ApiClient {
     api_version: String,
     user_agent: String,
     verbosity: u8,
+    bastion: bool,
 }
 
 impl ApiClient {
@@ -73,24 +74,40 @@ impl ApiClient {
         if accept_invalid {
             builder = builder.danger_accept_invalid_certs(true);
         }
-        let no_proxy = config
-            .extra
-            .get("no_proxy")
+        let bastion = config
+            .knife
+            .get("bastion_host")
             .and_then(Value::as_str)
-            .and_then(reqwest::NoProxy::from_string);
-        for (key, https) in [("http_proxy", false), ("https_proxy", true)] {
-            if let Some(value) = config.extra.get(key).and_then(Value::as_str) {
-                let proxy = if https {
-                    reqwest::Proxy::https(value)
-                } else {
-                    reqwest::Proxy::http(value)
+            .is_some_and(|host| !host.trim().is_empty());
+        if bastion {
+            let port = crate::bastion::local_port(config)
+                .map_err(|error| ApiError::Config(error.to_string()))?;
+            builder = builder.proxy(
+                reqwest::Proxy::all(format!("socks5h://127.0.0.1:{port}"))
+                    .map_err(|error| ApiError::Config(format!("invalid bastion proxy: {error}")))?,
+            );
+        } else {
+            let no_proxy = config
+                .extra
+                .get("no_proxy")
+                .and_then(Value::as_str)
+                .and_then(reqwest::NoProxy::from_string);
+            for (key, https) in [("http_proxy", false), ("https_proxy", true)] {
+                if let Some(value) = config.extra.get(key).and_then(Value::as_str) {
+                    let proxy = if https {
+                        reqwest::Proxy::https(value)
+                    } else {
+                        reqwest::Proxy::http(value)
+                    }
+                    .map_err(|error| {
+                        ApiError::Config(format!("invalid {key} {value:?}: {error}"))
+                    })?;
+                    let proxy = match &no_proxy {
+                        Some(no_proxy) => proxy.no_proxy(Some(no_proxy.clone())),
+                        None => proxy,
+                    };
+                    builder = builder.proxy(proxy);
                 }
-                .map_err(|error| ApiError::Config(format!("invalid {key} {value:?}: {error}")))?;
-                let proxy = match &no_proxy {
-                    Some(no_proxy) => proxy.no_proxy(Some(no_proxy.clone())),
-                    None => proxy,
-                };
-                builder = builder.proxy(proxy);
             }
         }
         if let Some(directory) = &config.trusted_certs_dir {
@@ -108,6 +125,7 @@ impl ApiClient {
             api_version: config.api_version.clone(),
             user_agent: format!("mwk/{}", env!("CARGO_PKG_VERSION")),
             verbosity,
+            bastion,
         })
     }
 
@@ -167,10 +185,10 @@ impl ApiClient {
                 .body(body_bytes.to_vec());
         }
 
-        let response = request.send().await.map_err(|source| ApiError::Transport {
-            url: url.to_string(),
-            source,
-        })?;
+        let response = request
+            .send()
+            .await
+            .map_err(|source| self.transport(url.as_str(), source))?;
         let status = response.status().as_u16();
         let bytes = response
             .bytes()
@@ -231,10 +249,7 @@ impl ApiClient {
             .body(bytes.to_vec())
             .send()
             .await
-            .map_err(|source| ApiError::Transport {
-                url: url.to_string(),
-                source,
-            })?;
+            .map_err(|source| self.transport(url, source))?;
         let status = response.status().as_u16();
         if !(200..300).contains(&status) {
             let bytes = response.bytes().await.unwrap_or_default();
@@ -250,10 +265,7 @@ impl ApiClient {
             .get(url)
             .send()
             .await
-            .map_err(|source| ApiError::Transport {
-                url: url.to_string(),
-                source,
-            })?;
+            .map_err(|source| self.transport(url, source))?;
         let status = response.status().as_u16();
         if !(200..300).contains(&status) {
             let bytes = response.bytes().await.unwrap_or_default();
@@ -267,10 +279,7 @@ impl ApiClient {
             })?;
         let mut stream = response.bytes_stream();
         while let Some(chunk) = stream.next().await {
-            let chunk = chunk.map_err(|source| ApiError::Transport {
-                url: url.to_string(),
-                source,
-            })?;
+            let chunk = chunk.map_err(|source| self.transport(url, source))?;
             file.write_all(&chunk).await.map_err(|error| ApiError::Io {
                 path: destination.display().to_string(),
                 message: error.to_string(),
@@ -281,6 +290,20 @@ impl ApiClient {
             message: error.to_string(),
         })?;
         Ok(())
+    }
+
+    fn transport(&self, url: &str, source: reqwest::Error) -> ApiError {
+        if self.bastion {
+            ApiError::TransportBastion {
+                url: url.to_string(),
+                source,
+            }
+        } else {
+            ApiError::Transport {
+                url: url.to_string(),
+                source,
+            }
+        }
     }
 
     fn url_for(&self, path: &str) -> Result<(Url, String), ApiError> {

@@ -95,6 +95,7 @@ Conditionals, `require`, heredocs, blocks, and method chains are rejected.
 | `raw` | arbitrary signed API request |
 | `tag` | `list`, `create`, `delete` |
 | `ssl` | `check`, `fetch` |
+| `bastion` | `start [--timeout SECONDS]`, `status`, `stop` |
 | `recipe` | `list` |
 
 Global flags: `-c/--config`, `--config-option`, `-V`, `--[no-]color`,
@@ -121,6 +122,31 @@ like upstream. When a cookbook has no local ignore file, a `chefignore` in an
 ancestor directory is used; patterns are matched against the full path and any
 ancestor directory, `!` negates, and the last match wins. `metadata.json`
 without a `name` falls back to the directory name.
+
+## Bastion (SSH SOCKS tunnel)
+
+For servers reachable only through a jump host, configure the bastion in
+`knife.rb` (same keys as the `knife-bastion` plugin):
+
+```ruby
+knife[:bastion_host] = "bastion.example.net"
+knife[:bastion_user] = ENV["CHEF_USER"] || ENV["USER"]
+knife[:bastion_local_port] = 4443   # optional
+knife[:bastion_network] = "corp"    # optional, only a token reminder
+```
+
+`mwk bastion start` opens an OpenSSH ControlMaster SOCKS proxy
+(`ssh -f -n -M -S ~/.chef/bastion-<port>.sock -D 127.0.0.1:<port> … sleep
+<timeout>`), default 600 s, maximum 3600 s. While `bastion_host` is configured,
+every request (API, sandbox uploads/downs) is routed through
+`socks5h://127.0.0.1:<port>` automatically; commands fail with a hint until the
+tunnel is started. `mwk bastion status` checks the control socket, the SOCKS
+port and an unsigned `GET /_status` through the tunnel. `mwk bastion stop`
+exits the master. The state file is `~/.chef/bastion.json` (0600).
+
+`MWK_SSH` overrides the `ssh` binary (tests, non-standard installs). Explicit
+`http_proxy`/`https_proxy` are ignored while bastion is enabled. No native SSH
+implementation and no Windows support in v1.
 
 ## Signing
 
@@ -149,6 +175,8 @@ Requests use `X-Ops-Sign` protocol 1.3 only: SHA-256 with PKCS#1 v1.5
   a version nor `--latest` was given (no interactive prompt yet).
 - `config list` shows raw profile values instead of resolving each profile's
   `knife.rb`; `config show` reflects the active profile only.
+- With `bastion_host` configured, `http_proxy`/`https_proxy` are ignored; the
+  bastion SOCKS proxy is the only route.
 
 ## Exit codes
 
