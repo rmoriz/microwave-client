@@ -181,7 +181,9 @@ pub fn decrypt_value(value: &Value, secret: &Secret) -> Result<Value, DataBagErr
             }
             let iv = decode_b64(field(object, "iv")?)?;
             if iv.len() != 16 {
-                return Err(DataBagError::InvalidEnvelope("CBC IV must be 16 bytes".into()));
+                return Err(DataBagError::InvalidEnvelope(
+                    "CBC IV must be 16 bytes".into(),
+                ));
             }
             let ciphertext = decode_b64(field(object, "encrypted_data")?)?;
             let key = aes_key(secret);
@@ -275,10 +277,9 @@ mod tests {
     fn v3_fixed_nonce_matches_the_chef_fixture() {
         let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../fixtures/encrypted-data-bags");
-        let fixture: Value = serde_json::from_str(
-            &std::fs::read_to_string(root.join("v3-fixed.json")).unwrap(),
-        )
-        .unwrap();
+        let fixture: Value =
+            serde_json::from_str(&std::fs::read_to_string(root.join("v3-fixed.json")).unwrap())
+                .unwrap();
         let expected = fixture["value"].as_object().unwrap();
         let secret = Secret::from_file(&root.join("secret-short.txt")).unwrap();
 

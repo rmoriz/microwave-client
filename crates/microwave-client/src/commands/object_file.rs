@@ -14,10 +14,7 @@ pub enum SaveOutcome {
 }
 
 /// Fetch an existing object, treating 404 as absent.
-pub async fn get_existing(
-    api: &ApiClient,
-    object_path: &str,
-) -> Result<Option<Value>, CliError> {
+pub async fn get_existing(api: &ApiClient, object_path: &str) -> Result<Option<Value>, CliError> {
     match api.get_json(object_path).await {
         Ok(value) => Ok(Some(value)),
         Err(ApiError::Server { status: 404, .. }) => Ok(None),

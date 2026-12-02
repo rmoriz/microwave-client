@@ -155,9 +155,7 @@ async fn create_an_item_in_an_existing_bag_and_encrypt_it() {
         ])
         .assert()
         .code(0)
-        .stdout(predicate::str::contains(
-            "Created data_bag_item[passwords]",
-        ));
+        .stdout(predicate::str::contains("Created data_bag_item[passwords]"));
 
     let requests = server.received_requests().await.unwrap();
     let post = requests
@@ -187,7 +185,11 @@ async fn create_bag_without_an_item_ignores_the_missing_secret() {
     let dir = tempfile::tempdir().unwrap();
     let (home, key) = setup(dir.path());
     let config = dir.path().join("knife.rb");
-    std::fs::write(&config, "knife[:secret_file] = \"/nonexistent/mwc-secret\"\n").unwrap();
+    std::fs::write(
+        &config,
+        "knife[:secret_file] = \"/nonexistent/mwc-secret\"\n",
+    )
+    .unwrap();
 
     mwc(&server, &home, &key)
         .args([
@@ -430,10 +432,8 @@ async fn from_file_rejects_a_mixed_item_before_the_api_write() {
     let server = MockServer::start().await;
     let dir = tempfile::tempdir().unwrap();
     let (home, key) = setup(dir.path());
-    let v3: Value = serde_json::from_str(
-        &std::fs::read_to_string(fixture("v3.json")).unwrap(),
-    )
-    .unwrap();
+    let v3: Value =
+        serde_json::from_str(&std::fs::read_to_string(fixture("v3.json")).unwrap()).unwrap();
     let file = write_json(
         dir.path(),
         "mixed.json",
@@ -457,9 +457,9 @@ async fn from_file_rejects_a_mixed_item_before_the_api_write() {
         .code(1);
 
     let requests = server.received_requests().await.unwrap();
-    assert!(requests.iter().all(|request| {
-        request.method.as_str() != "POST" && request.method.as_str() != "PUT"
-    }));
+    assert!(requests
+        .iter()
+        .all(|request| { request.method.as_str() != "POST" && request.method.as_str() != "PUT" }));
 }
 
 #[tokio::test(flavor = "multi_thread")]

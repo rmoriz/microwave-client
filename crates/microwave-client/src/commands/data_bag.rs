@@ -54,17 +54,12 @@ impl SecretSource {
             Self::CliLiteral(secret) | Self::ConfigLiteral(secret) => {
                 Ok(Some(Secret::from_literal(secret)?))
             }
-            Self::CliFile(path) | Self::ConfigFile(path) => {
-                Ok(Some(Secret::from_file(path)?))
-            }
+            Self::CliFile(path) | Self::ConfigFile(path) => Ok(Some(Secret::from_file(path)?)),
         }
     }
 }
 
-pub(crate) fn resolve_source(
-    config: &Config,
-    args: &SecretArgs,
-) -> Result<SecretSource, CliError> {
+pub(crate) fn resolve_source(config: &Config, args: &SecretArgs) -> Result<SecretSource, CliError> {
     if args.secret.is_some() && args.secret_file.is_some() {
         return Err(CliError::Message(
             "Please specify only one of --secret, --secret-file".to_string(),
@@ -81,8 +76,7 @@ pub(crate) fn resolve_source(
     let knife_file = config.knife.get("secret_file").and_then(Value::as_str);
     if knife_secret.is_some() && knife_file.is_some() {
         return Err(CliError::Message(
-            "Please specify only one of 'secret' or 'secret_file' in your config file"
-                .to_string(),
+            "Please specify only one of 'secret' or 'secret_file' in your config file".to_string(),
         ));
     }
     if let Some(secret) = knife_secret {
@@ -96,8 +90,7 @@ pub(crate) fn resolve_source(
     let extra_file = config.extra.get("secret_file").and_then(Value::as_str);
     if extra_secret.is_some() && extra_file.is_some() {
         return Err(CliError::Message(
-            "Please specify only one of 'secret' or 'secret_file' in your config file"
-                .to_string(),
+            "Please specify only one of 'secret' or 'secret_file' in your config file".to_string(),
         ));
     }
     if let Some(secret) = extra_secret {
@@ -263,9 +256,7 @@ async fn show(session: &Session, args: ShowArgs) -> Result<(), CliError> {
             }
         }
         Some(ItemState::Mixed) => {
-            eprintln!(
-                "Data bag item mixes encrypted and plaintext values; displaying raw data."
-            );
+            eprintln!("Data bag item mixes encrypted and plaintext values; displaying raw data.");
             raw
         }
         _ => {
@@ -308,13 +299,13 @@ async fn create(session: &Session, args: &CreateArgs) -> Result<(), CliError> {
     let value = if encryption_requested {
         let secret = source.load()?.ok_or_else(|| {
             CliError::Message(
-                "No secret or secret_file specified in config, unable to encrypt item."
-                    .to_string(),
+                "No secret or secret_file specified in config, unable to encrypt item.".to_string(),
             )
         })?;
-        let values = outcome.value.as_object().ok_or_else(|| {
-            CliError::Message("data bag item must be a JSON object".to_string())
-        })?;
+        let values = outcome
+            .value
+            .as_object()
+            .ok_or_else(|| CliError::Message("data bag item must be a JSON object".to_string()))?;
         Value::Object(encrypt_item(
             values,
             &secret,
@@ -336,9 +327,9 @@ async fn edit_item(session: &Session, args: &EditArgs) -> Result<(), CliError> {
     let path = object_path(&["data", &args.bag, &args.item]);
     let api = session.api().await?;
     let current = api.get_json(&path).await?;
-    let raw = current.as_object().ok_or_else(|| {
-        CliError::Message("data bag item must be a JSON object".to_string())
-    })?;
+    let raw = current
+        .as_object()
+        .ok_or_else(|| CliError::Message("data bag item must be a JSON object".to_string()))?;
     let state = item_state(raw);
     if state == ItemState::Mixed {
         return Err(CliError::Message(
@@ -352,11 +343,9 @@ async fn edit_item(session: &Session, args: &EditArgs) -> Result<(), CliError> {
         let loaded = source.load()?;
         Some(loaded.ok_or_else(|| {
             CliError::Message(if encrypted {
-                "You cannot edit an encrypted data bag without providing the secret."
-                    .to_string()
+                "You cannot edit an encrypted data bag without providing the secret.".to_string()
             } else {
-                "No secret or secret_file specified in config, unable to encrypt item."
-                    .to_string()
+                "No secret or secret_file specified in config, unable to encrypt item.".to_string()
             })
         })?)
     } else {
@@ -456,9 +445,7 @@ async fn from_file(session: &Session, args: FromFileArgs) -> Result<(), CliError
             .and_then(Value::as_str)
             .unwrap_or(&fallback_id)
             .to_string();
-        let object = value
-            .as_object()
-            .expect("validated as an object above");
+        let object = value.as_object().expect("validated as an object above");
         let file_state = item_state(object);
         if file_state == ItemState::Mixed {
             return Err(CliError::Message(format!(
@@ -516,6 +503,31 @@ async fn from_file(session: &Session, args: FromFileArgs) -> Result<(), CliError
     Ok(())
 }
 
+fn collect_files(path: &Path) -> Result<Vec<PathBuf>, CliError> {
+    if path.is_file() {
+        return Ok(vec![path.to_path_buf()]);
+    }
+    let mut files: Vec<PathBuf> = std::fs::read_dir(path)
+        .map_err(|error| CliError::Message(format!("could not read {}: {error}", path.display())))?
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.is_file()
+                && path
+                    .extension()
+                    .and_then(|extension| extension.to_str())
+                    .is_some_and(|extension| extension == "json" || extension == "js")
+        })
+        .collect();
+    files.sort();
+    if files.is_empty() {
+        return Err(CliError::Message(format!(
+            "no JSON files found in {}",
+            path.display()
+        )));
+    }
+    Ok(files)
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -579,41 +591,13 @@ mod tests {
     fn encrypt_version_defaults_to_three_and_rejects_other_values() {
         assert_eq!(encrypt_version(&config()).unwrap(), EncryptVersion::V3);
         let mut config = config();
-        config.knife.insert(
-            "data_bag_encrypt_version".into(),
-            serde_json::json!(2),
-        );
+        config
+            .knife
+            .insert("data_bag_encrypt_version".into(), serde_json::json!(2));
         assert_eq!(encrypt_version(&config).unwrap(), EncryptVersion::V2);
-        config.knife.insert(
-            "data_bag_encrypt_version".into(),
-            serde_json::json!(4),
-        );
+        config
+            .knife
+            .insert("data_bag_encrypt_version".into(), serde_json::json!(4));
         assert!(encrypt_version(&config).is_err());
     }
-}
-
-fn collect_files(path: &Path) -> Result<Vec<PathBuf>, CliError> {
-    if path.is_file() {
-        return Ok(vec![path.to_path_buf()]);
-    }
-    let mut files: Vec<PathBuf> = std::fs::read_dir(path)
-        .map_err(|error| CliError::Message(format!("could not read {}: {error}", path.display())))?
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .filter(|path| {
-            path.is_file()
-                && path
-                    .extension()
-                    .and_then(|extension| extension.to_str())
-                    .is_some_and(|extension| extension == "json" || extension == "js")
-        })
-        .collect();
-    files.sort();
-    if files.is_empty() {
-        return Err(CliError::Message(format!(
-            "no JSON files found in {}",
-            path.display()
-        )));
-    }
-    Ok(files)
 }

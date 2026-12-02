@@ -35,10 +35,7 @@ pub fn item_state(item: &Map<String, Value>) -> ItemState {
     if values.is_empty() {
         return ItemState::Plain;
     }
-    let encrypted = values
-        .iter()
-        .filter(|value| looks_encrypted(value))
-        .count();
+    let encrypted = values.iter().filter(|value| looks_encrypted(value)).count();
     if encrypted == values.len() {
         ItemState::Encrypted
     } else if encrypted > 0 {

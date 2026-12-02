@@ -43,10 +43,7 @@ impl std::fmt::Debug for Secret {
 /// Ruby's `String#strip` removes NUL and ASCII whitespace at both ends.
 fn strip_ruby(bytes: &[u8]) -> &[u8] {
     fn strip_byte(byte: u8) -> bool {
-        matches!(
-            byte,
-            0x00 | b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r'
-        )
+        matches!(byte, 0x00 | b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r')
     }
     let start = bytes
         .iter()

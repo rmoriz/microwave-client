@@ -34,10 +34,9 @@ fn decrypts_v1_v2_and_v3_fixtures() {
 
 #[test]
 fn decrypts_a_long_binary_secret() {
-    let raw: Value = serde_json::from_str(
-        &std::fs::read_to_string(fixture("v3-long-secret.json")).unwrap(),
-    )
-    .unwrap();
+    let raw: Value =
+        serde_json::from_str(&std::fs::read_to_string(fixture("v3-long-secret.json")).unwrap())
+            .unwrap();
     let secret = Secret::from_file(&fixture("secret-long.txt")).unwrap();
     let plain = decrypt_item(raw.as_object().unwrap(), &secret).unwrap();
     assert_eq!(plain["string"], json!("hello world"));
