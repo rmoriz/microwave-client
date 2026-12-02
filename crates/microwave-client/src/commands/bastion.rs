@@ -63,12 +63,18 @@ fn print_info(
     if let Some(timeout) = timeout {
         println!("  *      Timeout: {timeout} seconds");
     }
-    if let Some(state) = read_state(&settings.home) {
-        if state.expires_at > state.started_at {
-            println!(
-                "  *      Expires: {} seconds after start",
-                state.expires_at - state.started_at
-            );
+    if let Some(port) = port {
+        if let Some(state) = read_state(&settings.home) {
+            if state.host == settings.host
+                && state.user == settings.user
+                && state.port == port
+                && state.expires_at > state.started_at
+            {
+                println!(
+                    "  *      Expires: {} seconds after start",
+                    state.expires_at - state.started_at
+                );
+            }
         }
     }
 }
