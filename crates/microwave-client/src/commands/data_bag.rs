@@ -8,10 +8,11 @@ use serde_json::{json, Value};
 use crate::commands::edit;
 use crate::commands::object_file;
 use crate::commands::{emit, list_map, CliError, Session};
-use crate::model::data_bag::DataBagItem;
 use microwave_client_api::url::object_path;
 use microwave_client_config::Config;
-use microwave_client_data_bag::{EncryptVersion, Secret};
+use microwave_client_data_bag::{
+    decrypt_item, item_state, EncryptVersion, ItemState, Secret,
+};
 
 #[derive(Debug, Clone, Default, Args)]
 pub struct SecretArgs {
@@ -141,6 +142,9 @@ pub struct ListArgs {
 pub struct ShowArgs {
     pub bag: String,
     pub item: Option<String>,
+
+    #[command(flatten)]
+    pub secret: SecretArgs,
 }
 
 #[derive(Debug, Args)]
@@ -234,9 +238,34 @@ async fn show(session: &Session, args: ShowArgs) -> Result<(), CliError> {
     };
     let path = object_path(&["data", &args.bag, item]);
     let raw = session.api().await?.get_json(&path).await?;
-    let item = DataBagItem::from_value(raw.clone());
-    let summary = format!("{}\n", serde_json::to_string_pretty(&item.raw)?);
-    emit(session, &raw, summary)
+    let source = resolve_source(&session.config, &args.secret)?;
+    let display = match raw.as_object().map(item_state) {
+        Some(ItemState::Encrypted) => {
+            if let Some(secret) = source.load()? {
+                eprintln!("Encrypted data bag detected, decrypting with provided secret.");
+                Value::Object(decrypt_item(raw.as_object().unwrap(), &secret)?)
+            } else {
+                eprintln!(
+                    "Encrypted data bag detected, but no secret provided for decoding. Displaying encrypted data."
+                );
+                raw
+            }
+        }
+        Some(ItemState::Mixed) => {
+            eprintln!(
+                "Data bag item mixes encrypted and plaintext values; displaying raw data."
+            );
+            raw
+        }
+        _ => {
+            if source.is_some() {
+                eprintln!("Unencrypted data bag detected, ignoring any provided secret options.");
+            }
+            raw
+        }
+    };
+    let summary = format!("{}\n", serde_json::to_string_pretty(&display)?);
+    emit(session, &display, summary)
 }
 
 async fn create(session: &Session, bag: &str) -> Result<(), CliError> {
