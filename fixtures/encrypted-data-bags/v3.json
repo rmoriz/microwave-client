@@ -1,44 +1,44 @@
 {
   "id": "sample",
   "string": {
-    "encrypted_data": "uEG6MklGYSPkaj9Wrl90UMW0md/lpGknlLzzRdwi\n",
-    "iv": "onaOBvYT4me7Ic8P\n",
-    "auth_tag": "aChjptibJSbW8YUtXdjREQ==\n",
+    "encrypted_data": "yTok16eJx8ddidzKA6xwABLOqNwVXlGulgMo/KmR\n",
+    "iv": "NPHbcUFaHCDJWtTA\n",
+    "auth_tag": "xgZwdZtMEiIFM5TlhMKwUQ==\n",
     "version": 3,
     "cipher": "aes-256-gcm"
   },
   "number": {
-    "encrypted_data": "oL94Ayl6dIM3l0pW8YH4swOWkg==\n",
-    "iv": "0tIm3RMUd1J1ZVGq\n",
-    "auth_tag": "Ff6F9LDAvO+d0WeUQFt3Ig==\n",
+    "encrypted_data": "20s7QbU+egVG1cF9bNOuerLcfg==\n",
+    "iv": "QBQd9MqPfPfsmmmu\n",
+    "auth_tag": "ezWEeKqnCuNuyUaxHQ6Vcw==\n",
     "version": 3,
     "cipher": "aes-256-gcm"
   },
   "boolean": {
-    "encrypted_data": "84rVbx+MryewOoaeIDxvk1F2s0Mm\n",
-    "iv": "l+xRg+bGxpjrVy7q\n",
-    "auth_tag": "cuFI0OyUGP1dgun239YVTw==\n",
+    "encrypted_data": "KbUNlrPO6UiBZ/IYqNLeXR2eL1wY\n",
+    "iv": "ZRNQbCTbuDPhHdgz\n",
+    "auth_tag": "v1Y1rX/Kud8UitGehSsZxQ==\n",
     "version": 3,
     "cipher": "aes-256-gcm"
   },
   "nothing": {
-    "encrypted_data": "j/M5DzN27R1NL5fOqhAsYaBBwbvl\n",
-    "iv": "mfO+hjkjBNrUzegT\n",
-    "auth_tag": "IQXfK2Hf6hsmS9xdKJiiLQ==\n",
+    "encrypted_data": "BTzmoPMrDl7AN2B5DCnjA95bpYeZ\n",
+    "iv": "FRmcH0BprJf2aGFP\n",
+    "auth_tag": "X+yuOYFRBLhPyjH5Dj1jLw==\n",
     "version": 3,
     "cipher": "aes-256-gcm"
   },
   "array": {
-    "encrypted_data": "/lseRWE5vm1rxDVP60qbzZYc5iTD2BSNAsnlTwo4n3o=\n",
-    "iv": "0OJgyPz5cDu+V5sn\n",
-    "auth_tag": "aq+M3gJqNW0JTw1634Y20A==\n",
+    "encrypted_data": "vbU5L1+nVn6rcg8/e/nB0VQ4jY3Osjw/yqYnpJ4u8iA=\n",
+    "iv": "BPKrEdDaoq4g0iZR\n",
+    "auth_tag": "fMzfv0EKqPAco62pgFtLWg==\n",
     "version": 3,
     "cipher": "aes-256-gcm"
   },
   "nested": {
-    "encrypted_data": "AJW6Lk0nXyXzeQbFPdMCVC2falshqZT/xU/AocI3h8i2Gg==\n",
-    "iv": "sCf2F2KNIkPs5uPw\n",
-    "auth_tag": "88rFiEp1Ie+Hq+cQy12WcA==\n",
+    "encrypted_data": "5u0u3mXWae0O0I4mCyZLUQZjhAF13qQhImqHYE+tbmBfWQ==\n",
+    "iv": "PJsS95pPMV1KLqf7\n",
+    "auth_tag": "rwFe5IY6bRwrd0kt94KkRQ==\n",
     "version": 3,
     "cipher": "aes-256-gcm"
   }

@@ -1,38 +1,38 @@
 {
   "id": "sample",
   "string": {
-    "encrypted_data": "URsIbGniCbwlN/hLdTWwiKRfu9Q+0EVKEnwe4poMxVM=\n",
-    "iv": "xggUJjrNkDiOcHdPoWrelA==\n",
+    "encrypted_data": "axQ1lNMqEpall8vsQcWXPK68JEBjqlCTK3geS/quQrU=\n",
+    "iv": "4mXgSQBkMwKUQi/y6yZ8Hw==\n",
     "version": 1,
     "cipher": "aes-256-cbc"
   },
   "number": {
-    "encrypted_data": "OfpmpK8obuzZGrtiTlhKRJP/qL5lahPjoaFKN+7tVU8=\n",
-    "iv": "x+s0jj+x4RWbx+uXynLzwA==\n",
+    "encrypted_data": "5+QAbNZGGRtiHlOm+2H9ZdKJDTm2HWHidp/0SR60N50=\n",
+    "iv": "y018rwJuI3TtHeUlU/UtkQ==\n",
     "version": 1,
     "cipher": "aes-256-cbc"
   },
   "boolean": {
-    "encrypted_data": "Pwhwl9IEKD91VkveMFFO0pc62428869lyzFp0hskxLA=\n",
-    "iv": "kx1y4RO5ku98pvpLriHABg==\n",
+    "encrypted_data": "tDtPwRH0rVoSrUrui/I2WJLLMvTbaev3DGkM9zXEDY8=\n",
+    "iv": "lDrY0HCW6mYtJdACxoWRIg==\n",
     "version": 1,
     "cipher": "aes-256-cbc"
   },
   "nothing": {
-    "encrypted_data": "uh5O5XSlvfho84afJvzaCYX8AxOmwvkh7JyMgFLPH+s=\n",
-    "iv": "NyPuoEB98CoslDclwCmvlg==\n",
+    "encrypted_data": "uMfucwyvcAbdBb71tntrolIKKjz6xh9dZNyNe2lr/0Q=\n",
+    "iv": "8JcQQMHVyMU+dg19dAxU3w==\n",
     "version": 1,
     "cipher": "aes-256-cbc"
   },
   "array": {
-    "encrypted_data": "jdk1+MzOjkq/xYWTbZrAunoaEZvd5uaDJlSChTBJ1g0kzje6fQA0YYP4ESgV\nmp2D\n",
-    "iv": "5vspezz43GJenP/ABpHBKw==\n",
+    "encrypted_data": "AvTw5YvRw7RZBtfKXwINSuvj9Sdevgq9HAodxJn+S5H9HKp9nCeQr2r9sZp7\nwvdg\n",
+    "iv": "VF5DBbLrBk1xjCUu3mGpBw==\n",
     "version": 1,
     "cipher": "aes-256-cbc"
   },
   "nested": {
-    "encrypted_data": "K4xttgxykkDY1L951mzrE6Hlg46f9XwGchUQJkPmj74FN9noaa4JbI+kY8iH\nbkdN\n",
-    "iv": "nIGSAZuv6ppLid+hjYvuvQ==\n",
+    "encrypted_data": "oK9cQE+J1u4nYF5RyXQQf43QFi53Qm6q/ZwVSawao29OfjE6hfAktL5buqc5\nbIV7\n",
+    "iv": "4xSwHDgF7vTWDdIGaPsRVA==\n",
     "version": 1,
     "cipher": "aes-256-cbc"
   }

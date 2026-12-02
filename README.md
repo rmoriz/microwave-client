@@ -221,7 +221,9 @@ mwc data bag from file secrets data_bags/secrets/passwords.json --encrypt
   and re-encrypts the result.
 - `from file` never downgrades: if the server item is encrypted and the file is
   plaintext, it encrypts before writing and fails without a secret. A fully
-  encrypted file is uploaded unchanged; a mixed item is rejected.
+  encrypted file is uploaded unchanged; a mixed item is rejected. The target
+  path uses the item's `id` field, falling back to the filename when it is
+  absent.
 - Format v0 (the legacy YAML envelope) is not detected and not written; migrate
   it once with Chef.
 

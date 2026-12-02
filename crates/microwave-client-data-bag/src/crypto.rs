@@ -153,7 +153,13 @@ pub fn decrypt_item(
         if key == "id" {
             plain.insert(key.clone(), value.clone());
         } else {
-            plain.insert(key.clone(), decrypt_value(value, secret)?);
+            let decrypted = decrypt_value(value, secret).map_err(|error| match error {
+                DataBagError::Decrypt(message) => {
+                    DataBagError::Decrypt(format!("{key}: {message}"))
+                }
+                other => other,
+            })?;
+            plain.insert(key.clone(), decrypted);
         }
     }
     Ok(plain)
@@ -190,7 +196,11 @@ pub fn decrypt_value(value: &Value, secret: &Secret) -> Result<Value, DataBagErr
             let plaintext = cbc::Decryptor::<Aes256>::new_from_slices(&key, &iv)
                 .map_err(|error| DataBagError::Decrypt(error.to_string()))?
                 .decrypt_padded_vec_mut::<Pkcs7>(&ciphertext)
-                .map_err(|error| DataBagError::Decrypt(format!("invalid padding: {error}")))?;
+                .map_err(|error| {
+                    DataBagError::Decrypt(format!(
+                        "invalid padding (the provided key is incorrect): {error}"
+                    ))
+                })?;
             unwrap_json(&plaintext)
         }
         3 => {
@@ -222,7 +232,11 @@ pub fn decrypt_value(value: &Value, secret: &Secret) -> Result<Value, DataBagErr
                     &mut plaintext,
                     Tag::from_slice(&tag),
                 )
-                .map_err(|_| DataBagError::Decrypt("invalid authentication tag".into()))?;
+                .map_err(|_| {
+                    DataBagError::Decrypt(
+                        "invalid authentication tag (the key or the data is wrong)".into(),
+                    )
+                })?;
             unwrap_json(&plaintext)
         }
         other => Err(DataBagError::UnsupportedVersion(other)),
@@ -236,7 +250,7 @@ fn verify_hmac(object: &Map<String, Value>, secret: &Secret) -> Result<(), DataB
         .map_err(|error| DataBagError::Decrypt(error.to_string()))?;
     mac.update(stored.as_bytes());
     mac.verify_slice(&expected)
-        .map_err(|_| DataBagError::Decrypt("invalid hmac".into()))
+        .map_err(|_| DataBagError::Decrypt("invalid hmac (the provided key is incorrect)".into()))
 }
 
 fn aes_key(secret: &Secret) -> [u8; 32] {
@@ -244,8 +258,11 @@ fn aes_key(secret: &Secret) -> [u8; 32] {
 }
 
 fn unwrap_json(plaintext: &[u8]) -> Result<Value, DataBagError> {
-    let value: Value = serde_json::from_slice(plaintext)
-        .map_err(|error| DataBagError::Decrypt(format!("invalid JSON: {error}")))?;
+    let value: Value = serde_json::from_slice(plaintext).map_err(|error| {
+        DataBagError::Decrypt(format!(
+            "invalid JSON (the provided key is incorrect): {error}"
+        ))
+    })?;
     value
         .get("json_wrapper")
         .cloned()

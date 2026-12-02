@@ -98,9 +98,13 @@ async fn show_decrypts_with_a_secret() {
         .code(0)
         .stdout(
             predicate::str::contains("hello world")
-                .and(predicate::str::contains("encrypted_data").not()),
+                .and(predicate::str::contains("encrypted_data").not())
+                .and(predicate::str::contains("supersekret_from_file").not()),
         )
-        .stderr(predicate::str::contains("decrypting"));
+        .stderr(
+            predicate::str::contains("decrypting")
+                .and(predicate::str::contains("supersekret_from_file").not()),
+        );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -167,6 +171,131 @@ async fn create_an_item_in_an_existing_bag_and_encrypt_it() {
     assert_eq!(body["value"]["version"], json!(3));
     assert_eq!(body["value"]["cipher"], json!("aes-256-gcm"));
     assert!(!body.to_string().contains("\"secret\""), "{body}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn create_encryption_without_a_secret_fails_before_the_bag_is_created() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/organizations/e2e/data/newbag"))
+        .respond_with(ResponseTemplate::new(404))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/organizations/e2e/data"))
+        .respond_with(ResponseTemplate::new(201).set_body_json(json!({})))
+        .mount(&server)
+        .await;
+    let dir = tempfile::tempdir().unwrap();
+    let (home, key) = setup(dir.path());
+
+    mwc(&server, &home, &key)
+        .args(["data", "bag", "create", "newbag", "item", "--encrypt", "-d"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("secret"));
+
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn create_with_conflicting_secret_flags_fails_before_the_bag_is_created() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/organizations/e2e/data/newbag"))
+        .respond_with(ResponseTemplate::new(404))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/organizations/e2e/data"))
+        .respond_with(ResponseTemplate::new(201).set_body_json(json!({})))
+        .mount(&server)
+        .await;
+    let dir = tempfile::tempdir().unwrap();
+    let (home, key) = setup(dir.path());
+
+    mwc(&server, &home, &key)
+        .args([
+            "data",
+            "bag",
+            "create",
+            "newbag",
+            "item",
+            "--secret",
+            "x",
+            "--secret-file",
+            "y",
+            "-d",
+        ])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("only one"));
+
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn create_with_an_invalid_version_fails_before_the_editor() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/organizations/e2e/data/newbag"))
+        .respond_with(ResponseTemplate::new(404))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/organizations/e2e/data"))
+        .respond_with(ResponseTemplate::new(201).set_body_json(json!({})))
+        .mount(&server)
+        .await;
+    let dir = tempfile::tempdir().unwrap();
+    let (home, key) = setup(dir.path());
+    let config = dir.path().join("knife.rb");
+    std::fs::write(&config, "knife[:data_bag_encrypt_version] = 4\n").unwrap();
+
+    mwc(&server, &home, &key)
+        .args([
+            "-c",
+            config.to_str().unwrap(),
+            "data",
+            "bag",
+            "create",
+            "newbag",
+            "item",
+            "--secret-file",
+            fixture("secret-short.txt").to_str().unwrap(),
+            "-d",
+        ])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("data_bag_encrypt_version"));
+
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn show_with_conflicting_secret_flags_fails_before_the_get() {
+    let server = MockServer::start().await;
+    encrypted_item_mock(&server).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (home, key) = setup(dir.path());
+
+    mwc(&server, &home, &key)
+        .args([
+            "data",
+            "bag",
+            "show",
+            "secrets",
+            "passwords",
+            "--secret",
+            "x",
+            "--secret-file",
+            "y",
+        ])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("only one"));
+
+    assert!(server.received_requests().await.unwrap().is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -270,6 +399,78 @@ async fn edit_an_encrypted_item_without_a_secret_fails_before_put() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn edit_with_conflicting_secret_flags_fails_before_the_get() {
+    let server = MockServer::start().await;
+    encrypted_item_mock(&server).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (home, key) = setup(dir.path());
+
+    mwc(&server, &home, &key)
+        .args([
+            "data",
+            "bag",
+            "edit",
+            "secrets",
+            "passwords",
+            "--secret",
+            "x",
+            "--secret-file",
+            "y",
+        ])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("only one"));
+
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn edit_decrypts_a_v1_item_and_writes_the_configured_version() {
+    let server = MockServer::start().await;
+    let v1: Value =
+        serde_json::from_str(&std::fs::read_to_string(fixture("v1.json")).unwrap()).unwrap();
+    Mock::given(method("GET"))
+        .and(path("/organizations/e2e/data/secrets/passwords"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(v1))
+        .mount(&server)
+        .await;
+    Mock::given(method("PUT"))
+        .and(path("/organizations/e2e/data/secrets/passwords"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .mount(&server)
+        .await;
+    let dir = tempfile::tempdir().unwrap();
+    let (home, key) = setup(dir.path());
+    let editor = editor_script(
+        dir.path(),
+        "edit.sh",
+        "printf '{\"id\":\"passwords\",\"string\":\"changed\"}' > \"$1\"",
+    );
+
+    mwc(&server, &home, &key)
+        .env("EDITOR", &editor)
+        .args([
+            "data",
+            "bag",
+            "edit",
+            "secrets",
+            "passwords",
+            "--secret-file",
+            fixture("secret-short.txt").to_str().unwrap(),
+        ])
+        .assert()
+        .code(0);
+
+    let requests = server.received_requests().await.unwrap();
+    let put = requests
+        .iter()
+        .find(|request| request.method.as_str() == "PUT")
+        .unwrap();
+    let body: Value = serde_json::from_slice(&put.body).unwrap();
+    assert_eq!(body["string"]["version"], json!(3));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn edit_respects_data_bag_encrypt_version_two() {
     let server = MockServer::start().await;
     encrypted_item_mock(&server).await;
@@ -313,6 +514,142 @@ async fn edit_respects_data_bag_encrypt_version_two() {
     assert_eq!(body["string"]["version"], json!(2));
     assert_eq!(body["string"]["cipher"], json!("aes-256-cbc"));
     assert!(body["string"].get("hmac").is_some());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn from_file_uses_a_config_secret_to_prevent_a_downgrade() {
+    let server = MockServer::start().await;
+    encrypted_item_mock(&server).await;
+    Mock::given(method("PUT"))
+        .and(path("/organizations/e2e/data/secrets/passwords"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .mount(&server)
+        .await;
+    let dir = tempfile::tempdir().unwrap();
+    let (home, key) = setup(dir.path());
+    let file = write_json(
+        dir.path(),
+        "passwords.json",
+        &json!({"id": "passwords", "string": "new plaintext"}),
+    );
+    let config = dir.path().join("knife.rb");
+    std::fs::write(
+        &config,
+        format!("knife[:secret_file] = {:?}\n", fixture("secret-short.txt")),
+    )
+    .unwrap();
+
+    mwc(&server, &home, &key)
+        .args([
+            "-c",
+            config.to_str().unwrap(),
+            "data",
+            "bag",
+            "from",
+            "file",
+            "secrets",
+            file.to_str().unwrap(),
+        ])
+        .assert()
+        .code(0);
+
+    let requests = server.received_requests().await.unwrap();
+    let put = requests
+        .iter()
+        .find(|request| request.method.as_str() == "PUT")
+        .unwrap();
+    let body: Value = serde_json::from_slice(&put.body).unwrap();
+    assert_eq!(body["string"]["version"], json!(3));
+    assert!(!body.to_string().contains("new plaintext"), "{body}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn from_file_updates_an_encrypted_item_with_an_encrypted_file() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/organizations/e2e/data/secrets/sample"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(v2_item()))
+        .mount(&server)
+        .await;
+    Mock::given(method("PUT"))
+        .and(path("/organizations/e2e/data/secrets/sample"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .mount(&server)
+        .await;
+    let dir = tempfile::tempdir().unwrap();
+    let (home, key) = setup(dir.path());
+
+    mwc(&server, &home, &key)
+        .args([
+            "data",
+            "bag",
+            "from",
+            "file",
+            "secrets",
+            fixture("v2.json").to_str().unwrap(),
+        ])
+        .assert()
+        .code(0)
+        .stdout(predicate::str::contains("Updated data_bag_item[sample]"));
+
+    let requests = server.received_requests().await.unwrap();
+    let put = requests
+        .iter()
+        .find(|request| request.method.as_str() == "PUT")
+        .unwrap();
+    let body: Value = serde_json::from_slice(&put.body).unwrap();
+    assert_eq!(body, v2_item());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn from_file_processes_a_folder_in_sorted_order() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/organizations/e2e/data/secrets/a"))
+        .respond_with(ResponseTemplate::new(404))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/organizations/e2e/data/secrets/b"))
+        .respond_with(ResponseTemplate::new(404))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/organizations/e2e/data/secrets"))
+        .respond_with(ResponseTemplate::new(201).set_body_json(json!({})))
+        .mount(&server)
+        .await;
+    let dir = tempfile::tempdir().unwrap();
+    let (home, key) = setup(dir.path());
+    let folder = dir.path().join("items");
+    std::fs::create_dir(&folder).unwrap();
+    write_json(&folder, "b.json", &json!({"id": "b", "value": 2}));
+    write_json(&folder, "a.json", &json!({"id": "a", "value": 1}));
+
+    mwc(&server, &home, &key)
+        .args([
+            "data",
+            "bag",
+            "from",
+            "file",
+            "secrets",
+            folder.to_str().unwrap(),
+        ])
+        .assert()
+        .code(0);
+
+    let requests = server.received_requests().await.unwrap();
+    let ids: Vec<String> = requests
+        .iter()
+        .filter(|request| request.method.as_str() == "POST")
+        .map(|request| {
+            serde_json::from_slice::<Value>(&request.body).unwrap()["id"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        })
+        .collect();
+    assert_eq!(ids, vec!["a", "b"]);
 }
 
 #[tokio::test(flavor = "multi_thread")]

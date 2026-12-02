@@ -15,7 +15,7 @@ use microwave_client_data_bag::{
     decrypt_item, encrypt_item, item_state, EncryptVersion, ItemState, Secret,
 };
 
-#[derive(Debug, Clone, Default, Args)]
+#[derive(Clone, Default, Args)]
 pub struct SecretArgs {
     /// The secret key used to encrypt or decrypt data bag values.
     #[arg(long = "secret")]
@@ -30,13 +30,43 @@ pub struct SecretArgs {
     pub encrypt: bool,
 }
 
-#[derive(Debug)]
 pub(crate) enum SecretSource {
     None,
     CliLiteral(String),
     CliFile(PathBuf),
     ConfigLiteral(String),
     ConfigFile(PathBuf),
+}
+
+impl std::fmt::Debug for SecretArgs {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("SecretArgs")
+            .field("secret", &self.secret.as_ref().map(|_| "<redacted>"))
+            .field("secret_file", &self.secret_file)
+            .field("encrypt", &self.encrypt)
+            .finish()
+    }
+}
+
+impl std::fmt::Debug for SecretSource {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::None => formatter.write_str("SecretSource::None"),
+            Self::CliLiteral(_) => formatter.write_str("SecretSource::CliLiteral(<redacted>)"),
+            Self::CliFile(path) => formatter
+                .debug_tuple("SecretSource::CliFile")
+                .field(path)
+                .finish(),
+            Self::ConfigLiteral(_) => {
+                formatter.write_str("SecretSource::ConfigLiteral(<redacted>)")
+            }
+            Self::ConfigFile(path) => formatter
+                .debug_tuple("SecretSource::ConfigFile")
+                .field(path)
+                .finish(),
+        }
+    }
 }
 
 impl SecretSource {
@@ -241,8 +271,8 @@ async fn show(session: &Session, args: ShowArgs) -> Result<(), CliError> {
         return list_map(session, &path, false).await;
     };
     let path = object_path(&["data", &args.bag, item]);
-    let raw = session.api().await?.get_json(&path).await?;
     let source = resolve_source(&session.config, &args.secret)?;
+    let raw = session.api().await?.get_json(&path).await?;
     let display = match raw.as_object().map(item_state) {
         Some(ItemState::Encrypted) => {
             if let Some(secret) = source.load()? {
@@ -270,8 +300,7 @@ async fn show(session: &Session, args: ShowArgs) -> Result<(), CliError> {
     emit(session, &display, summary)
 }
 
-async fn create(session: &Session, args: &CreateArgs) -> Result<(), CliError> {
-    let bag = &args.bag;
+async fn ensure_bag(session: &Session, bag: &str) -> Result<(), CliError> {
     let bag_path = object_path(&["data", bag]);
     let api = session.api().await?;
     match api.get_json(&bag_path).await {
@@ -282,10 +311,34 @@ async fn create(session: &Session, args: &CreateArgs) -> Result<(), CliError> {
         }
         Err(error) => return Err(error.into()),
     }
+    Ok(())
+}
 
+async fn create(session: &Session, args: &CreateArgs) -> Result<(), CliError> {
+    let bag = &args.bag;
+    let bag_path = object_path(&["data", bag]);
     let Some(item) = &args.item else {
+        ensure_bag(session, bag).await?;
         return Ok(());
     };
+
+    // Validate the secret/version before creating the bag or opening the
+    // editor, so a bad flag or missing secret cannot leave a half-done run.
+    let source = resolve_source(&session.config, &args.secret)?;
+    let version = encrypt_version(&session.config)?;
+    let encryption_requested = args.secret.encrypt || source.is_cli();
+    let secret = if encryption_requested {
+        Some(source.load()?.ok_or_else(|| {
+            CliError::Message(
+                "No secret or secret_file specified in config, unable to encrypt item.".to_string(),
+            )
+        })?)
+    } else {
+        None
+    };
+
+    ensure_bag(session, bag).await?;
+    let api = session.api().await?;
     let outcome = editor::edit(
         &json!({ "id": item }),
         &EditOptions {
@@ -294,25 +347,14 @@ async fn create(session: &Session, args: &CreateArgs) -> Result<(), CliError> {
             abort_on_disable: false,
         },
     )?;
-    let source = resolve_source(&session.config, &args.secret)?;
-    let encryption_requested = args.secret.encrypt || source.is_cli();
-    let value = if encryption_requested {
-        let secret = source.load()?.ok_or_else(|| {
-            CliError::Message(
-                "No secret or secret_file specified in config, unable to encrypt item.".to_string(),
-            )
-        })?;
-        let values = outcome
-            .value
-            .as_object()
-            .ok_or_else(|| CliError::Message("data bag item must be a JSON object".to_string()))?;
-        Value::Object(encrypt_item(
-            values,
-            &secret,
-            encrypt_version(&session.config)?,
-        )?)
-    } else {
-        outcome.value
+    let value = match secret {
+        Some(secret) => {
+            let values = outcome.value.as_object().ok_or_else(|| {
+                CliError::Message("data bag item must be a JSON object".to_string())
+            })?;
+            Value::Object(encrypt_item(values, &secret, version)?)
+        }
+        None => outcome.value,
     };
 
     api.post_json(&bag_path, &value).await?;
@@ -325,6 +367,8 @@ async fn create(session: &Session, args: &CreateArgs) -> Result<(), CliError> {
 
 async fn edit_item(session: &Session, args: &EditArgs) -> Result<(), CliError> {
     let path = object_path(&["data", &args.bag, &args.item]);
+    let source = resolve_source(&session.config, &args.secret)?;
+    let version = encrypt_version(&session.config)?;
     let api = session.api().await?;
     let current = api.get_json(&path).await?;
     let raw = current
@@ -337,7 +381,6 @@ async fn edit_item(session: &Session, args: &EditArgs) -> Result<(), CliError> {
         ));
     }
     let encrypted = state == ItemState::Encrypted;
-    let source = resolve_source(&session.config, &args.secret)?;
     let encryption_requested = args.secret.encrypt || source.is_cli();
     let secret = if encrypted || encryption_requested {
         let loaded = source.load()?;
@@ -370,11 +413,7 @@ async fn edit_item(session: &Session, args: &EditArgs) -> Result<(), CliError> {
             let values = outcome.value.as_object().ok_or_else(|| {
                 CliError::Message("data bag item must be a JSON object".to_string())
             })?;
-            Value::Object(encrypt_item(
-                values,
-                secret,
-                encrypt_version(&session.config)?,
-            )?)
+            Value::Object(encrypt_item(values, secret, version)?)
         }
         None => outcome.value.clone(),
     };
@@ -411,10 +450,10 @@ async fn delete(session: &Session, bag: &str, item: Option<&str>) -> Result<(), 
 
 async fn from_file(session: &Session, args: FromFileArgs) -> Result<(), CliError> {
     let files = collect_files(&args.path)?;
-    let api = session.api().await?;
     let source = resolve_source(&session.config, &args.secret)?;
     let encryption_requested = args.secret.encrypt || source.is_cli();
     let version = encrypt_version(&session.config)?;
+    let api = session.api().await?;
     let mut loaded_secret: Option<Secret> = None;
 
     for file in files {
@@ -576,6 +615,18 @@ mod tests {
             encrypt: false,
         };
         assert!(resolve_source(&config, &args).unwrap().is_cli());
+    }
+
+    #[test]
+    fn debug_output_redacts_secrets() {
+        let args = SecretArgs {
+            secret: Some("topsecret".into()),
+            secret_file: None,
+            encrypt: false,
+        };
+        assert!(!format!("{args:?}").contains("topsecret"), "{args:?}");
+        let source = resolve_source(&config(), &args).unwrap();
+        assert!(!format!("{source:?}").contains("topsecret"), "{source:?}");
     }
 
     #[test]

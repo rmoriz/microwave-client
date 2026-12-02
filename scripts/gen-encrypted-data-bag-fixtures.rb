@@ -42,7 +42,9 @@ long_item = Chef::EncryptedDataBagItem.encrypt_data_bag_item(plain, long_secret)
 File.write(File.join(root, "v3-long-secret.json"), JSON.pretty_generate(long_item) + "\n")
 
 v2 = JSON.parse(File.read(File.join(root, "v2.json")))
-v2["string"]["hmac"] = Base64.strict_encode64("bad hmac")
+hmac = Base64.decode64(v2["string"]["hmac"])
+hmac.setbyte(0, hmac.getbyte(0) ^ 0xff)
+v2["string"]["hmac"] = Base64.strict_encode64(hmac)
 File.write(File.join(root, "tampered-v2.json"), JSON.pretty_generate(v2) + "\n")
 
 v3 = JSON.parse(File.read(File.join(root, "v3.json")))

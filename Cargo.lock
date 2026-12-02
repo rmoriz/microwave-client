@@ -1230,7 +1230,6 @@ dependencies = [
  "rand",
  "serde_json",
  "sha2",
- "tempfile",
  "thiserror",
 ]
 

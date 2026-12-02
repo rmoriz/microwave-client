@@ -1,44 +1,44 @@
 {
   "id": "sample",
   "string": {
-    "encrypted_data": "ZmMuNFEil01jTbcY268HtZql/RfQWlkn4GUdZvfGck4=\n",
-    "hmac": "YmFkIGhtYWM=",
-    "iv": "R3tLTmYhFl9E8eDM4POjoQ==\n",
+    "encrypted_data": "5km6FueikOxCJdnzzQszknZQ9elG4UjPfpKduuCFp6E=\n",
+    "hmac": "Gc6uixaU2KTpvK/pnGYw5NVrm3XqI4UHgrTlkor9F9o=",
+    "iv": "KDTe1FdShI+Zjw7DnHYPHg==\n",
     "version": 2,
     "cipher": "aes-256-cbc"
   },
   "number": {
-    "encrypted_data": "PFmt6Wuuk+KY15FEypXAym/jDqkmiOYWMmFFDDxOuSA=\n",
-    "hmac": "0HAyyOFPTpiZ5q9pijyQ1e9RoL1Omv2ge38KAezgbb0=\n",
-    "iv": "LlRDFc2rdPyG3LTVW0Ww2A==\n",
+    "encrypted_data": "WUXlVQanEqiFkuWYFbhNevuC5efQUI8D3be9WvkhVUY=\n",
+    "hmac": "KavA9gZEeeaOiFUE9tVIVAxBjxV+aZ3GAFWwYZSZ2sU=\n",
+    "iv": "d7MXjepb2BwG/bEYGO/HhA==\n",
     "version": 2,
     "cipher": "aes-256-cbc"
   },
   "boolean": {
-    "encrypted_data": "l35uio8hsHyghiko7zWUUU62YOSJbFHxtVH5AuNq5w8=\n",
-    "hmac": "uSV61dTy3hCxNkfU7e5C2EhwGv5KJ266xNSYfIFvvgs=\n",
-    "iv": "Lf/BlYdIhwsQ9HeaWYKuTw==\n",
+    "encrypted_data": "I+eKiewnEr5Dt9VZCx7kp53/D6XfcbmkX2URXMsrkUo=\n",
+    "hmac": "3smTb6pRclhg9jbL7DDJSghXZoRVw6PeKZx/R1WpNNQ=\n",
+    "iv": "6O8SehNWmxfALCMT/oWA0Q==\n",
     "version": 2,
     "cipher": "aes-256-cbc"
   },
   "nothing": {
-    "encrypted_data": "z9Q7qVza411oNe4l9o84XM1hpzaGGi63cH/MGNPryoA=\n",
-    "hmac": "ufOV8cgENgxcwQ9beCduLKuZfcyMr0+nEuszTpTlLt4=\n",
-    "iv": "a11Es0s0Cd4R7jFe8a3Cpw==\n",
+    "encrypted_data": "IXIL5+d6yPFATLdMSkgs8Ta4awSzIzyz1cyyrXAbS7o=\n",
+    "hmac": "4ktGmpEZ9vVmrC+NVaUTHpWY70En55b8W8WMWLDPJq0=\n",
+    "iv": "svbkfplexYbucPjo5YEbaQ==\n",
     "version": 2,
     "cipher": "aes-256-cbc"
   },
   "array": {
-    "encrypted_data": "VwX/1bPZBa8flImPORXErwTC8NCRQ9v/OFLIfkMxfSTMKmCHQ28nsesR5mib\nyQLU\n",
-    "hmac": "CXyAB49aBquE5ZKovEutHpaeJFGDHvsw3ireWM8xFpM=\n",
-    "iv": "jJyK16TNN0RySk0vc6h05g==\n",
+    "encrypted_data": "59jEV42K1FR/J1GJwXxggonmxq55ujWp3CfLQs53FOn37KZMEYsdoMBHqfJZ\nMYZG\n",
+    "hmac": "DerHbX9HVc3BXbYOPwhGcNGCwzo1pzL+hpddIQvXGNE=\n",
+    "iv": "PrWmnT6smh/pfQVXXFKqxg==\n",
     "version": 2,
     "cipher": "aes-256-cbc"
   },
   "nested": {
-    "encrypted_data": "KGvRTST6avn1dMieuc6aTLKVqOcyZPbtmtyyNYx1a/qLhNgePIB1NHU9dHYa\nokkp\n",
-    "hmac": "W6plz6FYiNEKbN5c/eERDhlh75fpzakP0ka68XrvFL0=\n",
-    "iv": "y7qMvBlaZOOJwryWAXe3yA==\n",
+    "encrypted_data": "cEMhmO6zdfDXZDmxp3drqnveBqVOEqtLS1fStYOPg6s12O346JoB62gq3cWG\n1Ptd\n",
+    "hmac": "MRmuUNZMXXeUu18pX4ozq/lImFdbCk7jm1W14T0z26I=\n",
+    "iv": "5k3uKe4FuQfl4fP/JD9Gzw==\n",
     "version": 2,
     "cipher": "aes-256-cbc"
   }

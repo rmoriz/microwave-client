@@ -2,7 +2,6 @@
 //! `--print-after` round-trip fields the CLI does not know about.
 
 pub mod client;
-pub mod data_bag;
 pub mod environment;
 pub mod node;
 pub mod role;

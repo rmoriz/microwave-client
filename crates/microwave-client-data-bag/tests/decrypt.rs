@@ -50,6 +50,16 @@ fn detects_a_v0_string_as_plaintext() {
 }
 
 #[test]
+fn decryption_errors_name_the_value_and_the_likely_cause() {
+    let (mut raw, _) = load("v2.json");
+    raw.retain(|key, _| key == "id" || key == "string");
+    let wrong = Secret::from_literal("wrong-secret").unwrap();
+    let error = decrypt_item(&raw, &wrong).unwrap_err().to_string();
+    assert!(error.contains("string"), "{error}");
+    assert!(error.contains("key"), "{error}");
+}
+
+#[test]
 fn a_tampered_v2_hmac_and_v3_tag_fail() {
     for name in ["tampered-v2.json", "tampered-v3.json"] {
         let (raw, secret) = load(name);

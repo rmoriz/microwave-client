@@ -45,8 +45,65 @@ pub fn item_state(item: &Map<String, Value>) -> ItemState {
     }
 }
 
-/// True when at least one non-`id` value looks like an envelope.
-pub fn has_envelope_values(item: &Map<String, Value>) -> bool {
-    item.iter()
-        .any(|(key, value)| key.as_str() != "id" && looks_encrypted(value))
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn rejects_incomplete_future_or_mislabeled_envelopes() {
+        let v3 = json!({
+            "encrypted_data": "x", "iv": "y", "auth_tag": "z",
+            "version": 3, "cipher": "aes-256-gcm"
+        });
+        assert!(looks_encrypted(&v3));
+
+        let mut extra = v3.clone();
+        extra["extra"] = json!(1);
+        assert!(!looks_encrypted(&extra));
+
+        let mut missing = v3.clone();
+        missing.as_object_mut().unwrap().remove("auth_tag");
+        assert!(!looks_encrypted(&missing));
+
+        let mut future = v3.clone();
+        future["version"] = json!(4);
+        assert!(!looks_encrypted(&future));
+
+        let v1_with_hmac = json!({
+            "encrypted_data": "x", "iv": "y", "hmac": "z",
+            "version": 1, "cipher": "aes-256-cbc"
+        });
+        assert!(!looks_encrypted(&v1_with_hmac));
+    }
+
+    #[test]
+    fn distinguishes_plain_encrypted_and_mixed_items() {
+        let mut plain = Map::new();
+        plain.insert("id".into(), json!("x"));
+        plain.insert("value".into(), json!("plain"));
+        assert_eq!(item_state(&plain), ItemState::Plain);
+
+        let mut encrypted = Map::new();
+        encrypted.insert("id".into(), json!("x"));
+        encrypted.insert(
+            "value".into(),
+            json!({
+                "encrypted_data": "x", "iv": "y", "auth_tag": "z",
+                "version": 3, "cipher": "aes-256-gcm"
+            }),
+        );
+        assert_eq!(item_state(&encrypted), ItemState::Encrypted);
+
+        let mut mixed = encrypted.clone();
+        mixed.insert("other".into(), json!("plain"));
+        assert_eq!(item_state(&mixed), ItemState::Mixed);
+
+        let only_id = {
+            let mut map = Map::new();
+            map.insert("id".into(), json!("x"));
+            map
+        };
+        assert_eq!(item_state(&only_id), ItemState::Plain);
+    }
 }
