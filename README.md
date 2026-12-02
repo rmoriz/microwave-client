@@ -74,7 +74,9 @@ are honoured like knife.
 3. `config.rb`/`knife.rb` discovery: `$KNIFE_HOME`, the current directory, the
    nearest ancestor `.chef`, then `~/.chef`
 4. `config_d_dir` files
-5. defaults: login name, `<name>.pem`/`user.pem` key discovery
+5. `~/.microwave/client.toml`
+6. the nearest `.microwave/client.toml` from the working directory upwards
+7. defaults: login name, `<name>.pem`/`user.pem` key discovery
 
 `knife.rb` is Ruby. `mwc` evaluates a strict subset and fails with `file:line`
 on anything else:
@@ -91,6 +93,43 @@ Heredocs are rejected (the design's earlier sentence listing them was wrong).
 in; every other `require` is rejected.
 Plain assignments to unknown keys are stored (Chef::Config behaviour).
 Conditionals, `require`, heredocs, blocks, and method chains are rejected.
+
+## mwc TOML configuration
+
+Optional, in addition to `knife.rb`:
+
+```toml
+# ~/.microwave/client.toml or <project>/.microwave/client.toml
+node_name       = "alice"
+chef_server_url = "https://chef.example/organizations/acme"
+client_key      = "keys/alice.pem"      # relative to this file
+cookbook_path   = ["cookbooks"]
+editor          = "vim"
+ssl_verify_mode = "verify_peer"
+
+[knife]
+log_level = "warn"
+
+[bastion]
+host       = "bastion.example.net"
+user       = "alice"
+network    = "corp"
+local_port = 4443
+auto_start = true
+timeout    = 600
+
+[http]
+no_proxy = "localhost,127.0.0.1"
+```
+
+Keys mirror the resolved configuration; `[knife]` is the same as `knife[...]`
+in `knife.rb`, `[bastion]` maps to the `knife[:bastion_*]` keys, and `[http]`
+flattens to the proxy keys (`http_proxy`, `https_proxy`, `no_proxy`). Relative
+paths (`client_key`, `cookbook_path`, `trusted_certs_dir`, `config_d_dir`)
+resolve against the directory that contains `.microwave/` (the project root, or
+home for the home file). Precedence: CLI flags win,
+then the project TOML, the home TOML, and finally `knife.rb` and the
+credentials profile. A malformed file fails with its path.
 
 ## Commands (v1)
 
@@ -140,7 +179,8 @@ without a `name` falls back to the directory name.
 ## Bastion (SSH SOCKS tunnel)
 
 For servers reachable only through a jump host, configure the bastion in
-`knife.rb` (same keys as the `knife-bastion` plugin):
+`knife.rb` (same keys as the `knife-bastion` plugin) or in
+`.microwave/client.toml` under `[bastion]`:
 
 ```ruby
 knife[:bastion_host] = "bastion.example.net"
@@ -150,7 +190,7 @@ knife[:bastion_network] = "corp"    # optional, only a token reminder
 ```
 
 `mwc bastion start` opens an OpenSSH ControlMaster SOCKS proxy
-(`ssh -f -n -M -S ~/.chef/bastion-<port>.sock -D 127.0.0.1:<port> … sleep
+(`ssh -f -n -M -S /tmp/mwc-<uid>/bastion-<port>.sock -D 127.0.0.1:<port> … sleep
 <timeout>`), default 600 s, maximum 3600 s. While `bastion_host` is configured,
 every request (API, sandbox uploads/downs) is routed through
 `socks5h://127.0.0.1:<port>` automatically.
@@ -161,7 +201,9 @@ API commands **auto-start** the tunnel when it is not running, so
 `knife[:bastion_auto_start] = false` or `MWC_BASTION_AUTO_START=0`; commands
 then fail with a hint until `mwc bastion start` is run. `mwc bastion status` checks the control socket, the SOCKS
 port and an unsigned `GET /_status` through the tunnel. `mwc bastion stop`
-exits the master. The state file is `~/.chef/bastion.json` (0600).
+exits the master. The control socket lives in a private `/tmp/mwc-<uid>/`
+directory (0700) because `$HOME/.chef` can exceed the Unix socket path limit.
+The state file is `~/.chef/bastion.json` (0600).
 
 Existing `knife-bastion` configs work unchanged, including the
 `require "knife-bastion/activate"` line. `MWC_SSH` overrides the `ssh` binary

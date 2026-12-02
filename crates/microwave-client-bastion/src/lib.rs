@@ -92,9 +92,7 @@ impl Settings {
 
         let local_port = local_port(config)?;
         let home = home_dir();
-        let control_path = home
-            .join(HOME_CONF_DIR)
-            .join(format!("bastion-{local_port}.sock"));
+        let control_path = control_path(&home, local_port)?;
 
         Ok(Some(Self {
             host,
@@ -136,6 +134,64 @@ fn env_non_empty(name: &str) -> Option<String> {
         .ok()
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())
+}
+
+/// The ControlMaster socket lives in a short, user-private `/tmp` directory:
+/// `$HOME/.chef/...` easily exceeds the ~104-byte Unix socket path limit.
+fn control_path(home: &Path, port: u16) -> Result<PathBuf, BastionError> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        if let Ok(metadata) = std::fs::metadata(home) {
+            let uid = metadata.uid();
+            let directory = Path::new("/tmp").join(format!("mwc-{uid}"));
+            match std::fs::symlink_metadata(&directory) {
+                Ok(existing) if existing.is_dir() && existing.uid() == uid => {}
+                Ok(_) => {
+                    return Err(BastionError::State(format!(
+                        "{} exists but is not a directory owned by this user",
+                        directory.display()
+                    )))
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    match std::fs::create_dir(&directory) {
+                        Ok(()) => {}
+                        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                        Err(error) => {
+                            return Err(BastionError::State(format!(
+                                "could not create {}: {error}",
+                                directory.display()
+                            )))
+                        }
+                    }
+                    let created = std::fs::symlink_metadata(&directory).map_err(|error| {
+                        BastionError::State(format!(
+                            "could not inspect {}: {error}",
+                            directory.display()
+                        ))
+                    })?;
+                    if !created.is_dir() || created.uid() != uid {
+                        return Err(BastionError::State(format!(
+                            "{} is not a directory owned by this user",
+                            directory.display()
+                        )));
+                    }
+                    let _ = std::fs::set_permissions(
+                        &directory,
+                        std::fs::Permissions::from_mode(0o700),
+                    );
+                }
+                Err(error) => {
+                    return Err(BastionError::State(format!(
+                        "could not inspect {}: {error}",
+                        directory.display()
+                    )))
+                }
+            }
+            return Ok(directory.join(format!("bastion-{port}.sock")));
+        }
+    }
+    Ok(std::env::temp_dir().join(format!("mwc-bastion-{port}.sock")))
 }
 
 pub fn home_dir() -> PathBuf {
@@ -440,6 +496,11 @@ mod tests {
         assert!(settings
             .control_path
             .ends_with(format!("bastion-{DEFAULT_PORT}.sock")));
+        assert!(
+            settings.control_path.as_os_str().len() < 100,
+            "{}",
+            settings.control_path.display()
+        );
         assert_eq!(settings.target(), "alice@bastion.example.net");
     }
 

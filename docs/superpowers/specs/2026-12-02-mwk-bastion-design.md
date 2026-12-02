@@ -28,6 +28,10 @@ knife[:bastion_network] = "corp"          # optional, only a reminder
 knife[:bastion_local_port] = 4443         # optional, default 4443
 ```
 
+- Bastion settings may also live in `.microwave/client.toml` under
+  `[bastion]` (`host`, `user`, `network`, `local_port`, `auto_start`,
+  `timeout`); that file and the general TOML config are described in the main
+  design.
 - `require "knife-bastion/activate"` in `knife.rb` is accepted as a no-op
   (bastion is built in); other `require` calls remain errors.
 - `bastion_host` required to enable anything; absent means no bastion.
@@ -52,7 +56,8 @@ OpenSSH only; no native SSH implementation in v1.
   `ssh -f -n -M -S <socket> -D 127.0.0.1:<port> -o ExitOnForwardFailure=yes <user>@<host> sleep <timeout>`.
   The tty is inherited so password/MFA prompts work. Timeout defaults to 600 s,
   clamped to 1..=3600.
-- A dedicated ControlMaster socket (`~/.chef/bastion-<port>.sock`) is used
+- A dedicated ControlMaster socket (`/tmp/mwc-<uid>/bastion-<port>.sock`, in a
+  0700 per-user directory) is used
   instead of the plugin's `lsof`/PID lookup: `ssh -O check` proves the master
   is alive, `ssh -O exit` stops it cleanly. `ControlPath=none` is deliberately
   not used.

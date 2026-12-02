@@ -307,3 +307,47 @@ async fn auto_start_can_be_disabled() {
     assert!(!env.marker.exists());
     assert!(!ssh_log(&env).contains("-D "), "{}", ssh_log(&env));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn client_toml_configures_bastion_and_auto_start() {
+    let socks = start_socks5().await;
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/organizations/e2e/nodes"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "web1": "https://chef.example/nodes/web1"
+        })))
+        .mount(&server)
+        .await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let env = setup(
+        dir.path(),
+        socks.addr.port(),
+        &format!("{}/organizations/e2e", server.uri()),
+    );
+    std::fs::remove_file(&env.config).unwrap();
+    let project = dir.path().join("project");
+    std::fs::create_dir_all(project.join(".microwave")).unwrap();
+    std::fs::write(
+        project.join(".microwave/client.toml"),
+        format!(
+            "chef_server_url = {url:?}\n\n[bastion]\nhost = \"bastion.example.net\"\nuser = \"alice\"\nlocal_port = {port}\ntimeout = 60\n",
+            url = format!("{}/organizations/e2e", server.uri()),
+            port = socks.addr.port()
+        ),
+    )
+    .unwrap();
+    let key = dir.path().join("pivotal.pem");
+    std::fs::write(&key, KEY_PEM).unwrap();
+
+    mwc(&env)
+        .current_dir(&project)
+        .args(["-u", "pivotal", "-k", key.to_str().unwrap(), "node", "list"])
+        .assert()
+        .code(0)
+        .stdout("web1\n");
+
+    assert!(env.marker.exists(), "the TOML bastion must auto-start");
+    assert!(ssh_log(&env).contains("sleep 60"), "{}", ssh_log(&env));
+}

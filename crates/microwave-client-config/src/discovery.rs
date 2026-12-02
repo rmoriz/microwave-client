@@ -48,6 +48,17 @@ impl Config {
             }
         }
 
+        // mwc-specific TOML: the home file first, then the nearest project file.
+        let home_toml = locations.home.join(".microwave/client.toml");
+        if home_toml.is_file() {
+            super::client_toml::load(&home_toml, &mut config)?;
+        }
+        if let Some(project_toml) = project_client_toml(locations) {
+            if project_toml != home_toml {
+                super::client_toml::load(&project_toml, &mut config)?;
+            }
+        }
+
         let mut overrides_map = std::collections::BTreeMap::new();
         if let Some(url) = &overrides.server_url {
             overrides_map.insert("chef_server_url".to_string(), Value::String(url.clone()));
@@ -91,6 +102,14 @@ impl Config {
 
         Ok(config)
     }
+}
+
+fn project_client_toml(locations: &Locations) -> Option<PathBuf> {
+    locations
+        .cwd
+        .ancestors()
+        .map(|ancestor| ancestor.join(".microwave/client.toml"))
+        .find(|path| path.is_file())
 }
 
 fn discover_config_file(locations: &Locations) -> Option<PathBuf> {

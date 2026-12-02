@@ -1,5 +1,6 @@
 //! Effective workstation configuration.
 
+pub mod client_toml;
 pub mod credentials;
 pub mod discovery;
 pub mod knife_rb;
