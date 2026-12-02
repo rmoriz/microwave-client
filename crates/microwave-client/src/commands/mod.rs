@@ -58,43 +58,56 @@ impl Session {
 
     pub async fn api(&self) -> Result<&ApiClient, CliError> {
         self.api
-            .get_or_try_init(|| async {
-                let bastion_configured = self
-                    .config
-                    .knife
-                    .get("bastion_host")
-                    .and_then(Value::as_str)
-                    .is_some_and(|host| !host.trim().is_empty());
-                let proxy = if bastion_configured {
-                    let port = microwave_client_bastion::local_port(&self.config)
-                        .map_err(|error| CliError::Message(error.to_string()))?;
-                    Some(format!("socks5h://127.0.0.1:{port}"))
-                } else {
-                    None
-                };
-
-                if microwave_client_bastion::auto_start_enabled(&self.config) {
-                    if let Some(settings) =
-                        microwave_client_bastion::Settings::from_config(&self.config)
-                            .map_err(|error| CliError::Message(error.to_string()))?
-                    {
-                        if !microwave_client_bastion::master_running(&settings) {
-                            let timeout =
-                                microwave_client_bastion::configured_timeout(&self.config);
-                            eprintln!(
-                                "Starting bastion tunnel to {} on port {} (timeout {timeout}s)",
-                                settings.target(),
-                                settings.local_port
-                            );
-                            microwave_client_bastion::start_tunnel(&settings, timeout)
-                                .await
-                                .map_err(|error| CliError::Message(error.to_string()))?;
-                        }
-                    }
-                }
-                ApiClient::new(&self.config, self.ui.verbosity, proxy).map_err(CliError::from)
-            })
+            .get_or_try_init(|| self.build_api(&self.config))
             .await
+    }
+
+    async fn build_api(&self, config: &Config) -> Result<ApiClient, CliError> {
+        let bastion_configured = self
+            .config
+            .knife
+            .get("bastion_host")
+            .and_then(Value::as_str)
+            .is_some_and(|host| !host.trim().is_empty());
+        let proxy = if bastion_configured {
+            let port = microwave_client_bastion::local_port(&self.config)
+                .map_err(|error| CliError::Message(error.to_string()))?;
+            Some(format!("socks5h://127.0.0.1:{port}"))
+        } else {
+            None
+        };
+
+        if microwave_client_bastion::auto_start_enabled(&self.config) {
+            if let Some(settings) = microwave_client_bastion::Settings::from_config(&self.config)
+                .map_err(|error| CliError::Message(error.to_string()))?
+            {
+                if !microwave_client_bastion::master_running(&settings) {
+                    let timeout = microwave_client_bastion::configured_timeout(&self.config);
+                    eprintln!(
+                        "Starting bastion tunnel to {} on port {} (timeout {timeout}s)",
+                        settings.target(),
+                        settings.local_port
+                    );
+                    microwave_client_bastion::start_tunnel(&settings, timeout)
+                        .await
+                        .map_err(|error| CliError::Message(error.to_string()))?;
+                }
+            }
+        }
+        ApiClient::new(config, self.ui.verbosity, proxy).map_err(CliError::from)
+    }
+
+    /// Build an API client with a different client name and private key.
+    pub async fn api_with_credentials(
+        &self,
+        node_name: &str,
+        private_key: &str,
+    ) -> Result<ApiClient, CliError> {
+        let mut config = self.config.clone();
+        config.node_name = Some(node_name.to_string());
+        config.client_key = None;
+        config.client_key_contents = Some(private_key.to_string());
+        self.build_api(&config).await
     }
 
     /// Ask for confirmation unless `-y/--yes` was given. The default is "no".

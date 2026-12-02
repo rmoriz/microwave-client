@@ -3,8 +3,11 @@
 use std::path::PathBuf;
 
 use clap::{Args, ValueEnum};
+use microwave_client_api::url::object_path;
+use microwave_client_api::ApiError;
 use microwave_client_bootstrap::{
-    BootstrapOptions, HostKeyPolicy, InstallSettings, NodeSslVerifyMode, SshSettings, TrustedCert,
+    render_script, run_ssh, BootstrapOptions, HostKeyPolicy, InstallSettings, NodeSslVerifyMode,
+    SshSettings, TrustedCert,
 };
 
 use crate::commands::{CliError, Session};
@@ -177,13 +180,13 @@ pub(crate) fn resolve(
     }
 
     let node_name = args.node_name.clone().ok_or_else(|| {
-        CliError::Message(
-            "You must pass a node name with -N when bootstrapping".to_string(),
-        )
+        CliError::Message("You must pass a node name with -N when bootstrapping".to_string())
     })?;
-    let chef_server_url = session.config.chef_server_url.clone().ok_or_else(|| {
-        CliError::Message("chef_server_url is not configured".to_string())
-    })?;
+    let chef_server_url = session
+        .config
+        .chef_server_url
+        .clone()
+        .ok_or_else(|| CliError::Message("chef_server_url is not configured".to_string()))?;
     let target = resolve_target(&args.target, args.ssh_user.as_deref(), &session.config)?;
 
     let ssh = SshSettings {
@@ -191,15 +194,13 @@ pub(crate) fn resolve(
         port: args
             .ssh_port
             .or_else(|| knife_u16(&session.config, &["ssh_port", "connection_port"])),
-        identity_file: args.ssh_identity_file.clone().or_else(|| {
-            knife_string(&session.config, &["ssh_identity_file"]).map(PathBuf::from)
-        }),
+        identity_file: args
+            .ssh_identity_file
+            .clone()
+            .or_else(|| knife_string(&session.config, &["ssh_identity_file"]).map(PathBuf::from)),
         forward_agent: args.ssh_forward_agent
-            || knife_bool(
-                &session.config,
-                &["ssh_forward_agent", "forward_agent"],
-            )
-            .unwrap_or(false),
+            || knife_bool(&session.config, &["ssh_forward_agent", "forward_agent"])
+                .unwrap_or(false),
         gateway: args
             .ssh_gateway
             .clone()
@@ -223,8 +224,9 @@ pub(crate) fn resolve(
             Some(ChannelArg::Stable) => "stable".to_string(),
             Some(ChannelArg::Current) => "current".to_string(),
             Some(ChannelArg::Unstable) => "unstable".to_string(),
-            None => knife_string(&session.config, &["channel"])
-                .unwrap_or_else(|| "stable".to_string()),
+            None => {
+                knife_string(&session.config, &["channel"]).unwrap_or_else(|| "stable".to_string())
+            }
         },
         install_command: args
             .bootstrap_install_command
@@ -303,10 +305,7 @@ fn resolve_host_key(
     }
 }
 
-fn resolve_sudo(
-    args: &BootstrapArgs,
-    config: &microwave_client_config::Config,
-) -> bool {
+fn resolve_sudo(args: &BootstrapArgs, config: &microwave_client_config::Config) -> bool {
     if args.no_sudo {
         return false;
     }
@@ -443,9 +442,8 @@ fn resolve_attributes(
     } else {
         return Ok(serde_json::Map::new());
     };
-    let value: serde_json::Value = serde_json::from_str(&text).map_err(|error| {
-        CliError::Message(format!("invalid JSON attributes: {error}"))
-    })?;
+    let value: serde_json::Value = serde_json::from_str(&text)
+        .map_err(|error| CliError::Message(format!("invalid JSON attributes: {error}")))?;
     value
         .as_object()
         .cloned()
@@ -463,10 +461,7 @@ fn split_list(input: Option<&str>) -> Vec<String> {
         .unwrap_or_default()
 }
 
-fn knife_string(
-    config: &microwave_client_config::Config,
-    keys: &[&str],
-) -> Option<String> {
+fn knife_string(config: &microwave_client_config::Config, keys: &[&str]) -> Option<String> {
     keys.iter().find_map(|key| {
         config.knife.get(*key).and_then(|value| match value {
             serde_json::Value::String(value) => Some(value.clone()),
@@ -477,10 +472,7 @@ fn knife_string(
     })
 }
 
-fn knife_bool(
-    config: &microwave_client_config::Config,
-    keys: &[&str],
-) -> Option<bool> {
+fn knife_bool(config: &microwave_client_config::Config, keys: &[&str]) -> Option<bool> {
     keys.iter().find_map(|key| {
         config.knife.get(*key).and_then(|value| match value {
             serde_json::Value::Bool(value) => Some(*value),
@@ -491,21 +483,113 @@ fn knife_bool(
     })
 }
 
-fn knife_u16(
-    config: &microwave_client_config::Config,
-    keys: &[&str],
-) -> Option<u16> {
+fn knife_u16(config: &microwave_client_config::Config, keys: &[&str]) -> Option<u16> {
     keys.iter().find_map(|key| {
         config.knife.get(*key).and_then(|value| match value {
-            serde_json::Value::Number(value) => value.as_u64().and_then(|port| u16::try_from(port).ok()),
+            serde_json::Value::Number(value) => {
+                value.as_u64().and_then(|port| u16::try_from(port).ok())
+            }
             serde_json::Value::String(value) => value.parse().ok(),
             _ => None,
         })
     })
 }
 
-pub async fn run(_session: &Session, _args: BootstrapArgs) -> Result<(), CliError> {
-    Err(CliError::Message("bootstrap execution is not wired yet".into()))
+pub async fn run(session: &Session, args: BootstrapArgs) -> Result<(), CliError> {
+    let mut resolved = resolve(session, &args)?;
+    let name = resolved.options.node_name.clone();
+    let node_path = object_path(&["nodes", name.as_str()]);
+    let client_path = object_path(&["clients", name.as_str()]);
+
+    let node_exists = resource_exists(session, &node_path).await?;
+    let client_exists = resource_exists(session, &client_path).await?;
+
+    let mut delete_node = false;
+    let mut delete_client = false;
+    if node_exists {
+        if !session.confirm(&format!("Node {name} exists, overwrite it"), false)? {
+            return Err(CliError::Exit(crate::exit::ERROR, String::new()));
+        }
+        delete_node = true;
+    }
+    if client_exists {
+        if !session.confirm(&format!("Client {name} exists, overwrite it"), false)? {
+            return Err(CliError::Exit(crate::exit::ERROR, String::new()));
+        }
+        delete_client = true;
+    }
+    if delete_node {
+        session.api().await?.delete(&node_path).await?;
+    }
+    if delete_client {
+        session.api().await?.delete(&client_path).await?;
+    }
+
+    println!("Creating new client for {name}");
+    let created = session
+        .api()
+        .await?
+        .post_json(
+            "clients",
+            &serde_json::json!({"name": &name, "create_key": true}),
+        )
+        .await?;
+    let private_key = crate::commands::key::private_key(&created)
+        .ok_or_else(|| {
+            CliError::Message(format!(
+                "the server did not return a private key for client {name}"
+            ))
+        })?
+        .to_string();
+
+    println!("Creating new node for {name}");
+    let node_api = session.api_with_credentials(&name, &private_key).await?;
+    let mut normal = resolved.options.attributes.clone();
+    if !resolved.options.tags.is_empty() {
+        normal.insert(
+            "tags".to_string(),
+            serde_json::json!(&resolved.options.tags),
+        );
+    }
+    let mut body = serde_json::json!({
+        "name": &name,
+        "run_list": &resolved.options.run_list,
+        "normal": normal,
+    });
+    if let Some(environment) = &resolved.options.environment {
+        body["environment"] = serde_json::json!(environment);
+    }
+    if let Err(error) = node_api.post_json("nodes", &body).await {
+        let _ = session.api().await?.delete(&client_path).await;
+        return Err(error.into());
+    }
+
+    resolved.options.client_pem = private_key;
+    let script = render_script(&resolved.options)?;
+    let ssh = resolved.ssh;
+
+    println!("Connecting to {} using ssh", ssh.target);
+    let code = tokio::task::spawn_blocking(move || run_ssh(&ssh, script.as_bytes()))
+        .await
+        .map_err(|error| CliError::Message(format!("bootstrap task failed: {error}")))??;
+
+    if code == 0 {
+        println!("Bootstrapped {name}");
+        Ok(())
+    } else {
+        Err(CliError::Exit(
+            code,
+            format!("bootstrap of {name} failed with exit status {code}; see the output above"),
+        ))
+    }
+}
+
+async fn resource_exists(session: &Session, path: &str) -> Result<bool, CliError> {
+    match session.api().await?.get_json(path).await {
+        Ok(_) => Ok(true),
+        Err(ApiError::Server { status: 404, .. }) => Ok(false),
+        Err(error) => Err(error.into()),
+    }
 }
 
 #[cfg(test)]
@@ -623,7 +707,10 @@ mod tests {
         args.run_list = Some("role[base], recipe[nginx]".into());
         args.tags = Some("web, edge".into());
         let resolved = resolve(&session, &args).unwrap();
-        assert_eq!(resolved.options.run_list, vec!["role[base]", "recipe[nginx]"]);
+        assert_eq!(
+            resolved.options.run_list,
+            vec!["role[base]", "recipe[nginx]"]
+        );
         assert_eq!(resolved.options.tags, vec!["web", "edge"]);
     }
 
