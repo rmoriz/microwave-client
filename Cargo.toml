@@ -1,12 +1,12 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/microwave-auth",
-    "crates/microwave-config",
-    "crates/microwave-api",
-    "crates/microwave-cookbook",
-    "crates/microwave-bastion",
-    "crates/microwave-knife",
+    "crates/microwave-client-auth",
+    "crates/microwave-client-config",
+    "crates/microwave-client-api",
+    "crates/microwave-client-cookbook",
+    "crates/microwave-client-bastion",
+    "crates/microwave-client",
 ]
 
 [workspace.package]

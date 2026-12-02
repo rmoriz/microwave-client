@@ -1005,76 +1005,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
-name = "microwave-api"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "chrono",
- "futures-util",
- "microwave-auth",
- "microwave-config",
- "reqwest",
- "rsa",
- "rustls",
- "serde_json",
- "sha2",
- "thiserror",
- "tokio",
- "wiremock",
-]
-
-[[package]]
-name = "microwave-auth"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "chrono",
- "rsa",
- "serde_json",
- "sha1",
- "sha2",
- "thiserror",
-]
-
-[[package]]
-name = "microwave-bastion"
-version = "0.1.0"
-dependencies = [
- "microwave-config",
- "reqwest",
- "rustls",
- "serde_json",
- "tempfile",
- "thiserror",
- "tokio",
-]
-
-[[package]]
-name = "microwave-config"
-version = "0.1.0"
-dependencies = [
- "serde_json",
- "tempfile",
- "thiserror",
- "toml",
-]
-
-[[package]]
-name = "microwave-cookbook"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "futures-util",
- "md-5",
- "microwave-api",
- "serde_json",
- "tempfile",
- "thiserror",
- "tokio",
-]
-
-[[package]]
-name = "microwave-knife"
+name = "microwave-client"
 version = "0.1.0"
 dependencies = [
  "assert_cmd",
@@ -1082,11 +1013,11 @@ dependencies = [
  "chrono",
  "clap",
  "md-5",
- "microwave-api",
- "microwave-auth",
- "microwave-bastion",
- "microwave-config",
- "microwave-cookbook",
+ "microwave-client-api",
+ "microwave-client-auth",
+ "microwave-client-bastion",
+ "microwave-client-config",
+ "microwave-client-cookbook",
  "predicates",
  "rcgen",
  "reqwest",
@@ -1101,6 +1032,75 @@ dependencies = [
  "tokio-rustls",
  "wiremock",
  "x509-parser",
+]
+
+[[package]]
+name = "microwave-client-api"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "chrono",
+ "futures-util",
+ "microwave-client-auth",
+ "microwave-client-config",
+ "reqwest",
+ "rsa",
+ "rustls",
+ "serde_json",
+ "sha2",
+ "thiserror",
+ "tokio",
+ "wiremock",
+]
+
+[[package]]
+name = "microwave-client-auth"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "chrono",
+ "rsa",
+ "serde_json",
+ "sha1",
+ "sha2",
+ "thiserror",
+]
+
+[[package]]
+name = "microwave-client-bastion"
+version = "0.1.0"
+dependencies = [
+ "microwave-client-config",
+ "reqwest",
+ "rustls",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tokio",
+]
+
+[[package]]
+name = "microwave-client-config"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "toml",
+]
+
+[[package]]
+name = "microwave-client-cookbook"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "futures-util",
+ "md-5",
+ "microwave-client-api",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tokio",
 ]
 
 [[package]]

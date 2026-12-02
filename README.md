@@ -11,12 +11,12 @@ existing Ruby knife.
 
 | Crate | Contents |
 |---|---|
-| `microwave-auth` | RSA keys, X-Ops-Sign 1.3, fingerprints |
-| `microwave-config` | Config model, credentials TOML, `knife.rb` subset, discovery |
-| `microwave-api` | Signed HTTP client, URL encoding, API errors |
-| `microwave-cookbook` | `metadata.json`, chefignore, manifest, upload/download |
-| `microwave-bastion` | SSH ControlMaster tunnel, state, `/_status` probe |
-| `microwave-knife` | CLI, commands, models, editor, render, binary `mwk` |
+| `microwave-client-auth` | RSA keys, X-Ops-Sign 1.3, fingerprints |
+| `microwave-client-config` | Config model, credentials TOML, `knife.rb` subset, discovery |
+| `microwave-client-api` | Signed HTTP client, URL encoding, API errors |
+| `microwave-client-cookbook` | `metadata.json`, chefignore, manifest, upload/download |
+| `microwave-client-bastion` | SSH ControlMaster tunnel, state, `/_status` probe |
+| `microwave-client` | CLI, commands, models, editor, render, binary `mwk` |
 
 ## Status
 
@@ -33,9 +33,9 @@ yet. See [Known gaps](#known-gaps).
 ## Install
 
 ```sh
-cargo install --path crates/microwave-knife
+cargo install --path crates/microwave-client
 # or
-cargo build --release -p microwave-knife   # target/release/mwk
+cargo build --release -p microwave-client   # target/release/mwk
 ```
 
 Targets: Linux (x86_64, aarch64) and macOS (aarch64). Windows is out of scope

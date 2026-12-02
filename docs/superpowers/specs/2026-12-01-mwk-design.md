@@ -66,8 +66,8 @@ no-op then, and the file is uploaded as a root file.
 ## Constraints
 
 - Rust 1.94 minimum (matches the server workspace), edition 2021.
-- Crate names carry the `microwave-` prefix (`microwave-knife`; any crate split out later,
-  `microwave-knife-*`). The installed binary is `mwk`.
+- Crate names carry the `microwave-` prefix (`microwave-client`; any crate split out later,
+  `microwave-client-*`). The installed binary is `mwk`.
 - `knife` CLI surface is the contract; help text may differ but flags must not. Behavioural
   baseline is the vendored 19.0.153 source; the docker-e2e workstation ships 19.3.4, so parity
   harness differences from that gap are triaged, not treated as bugs in mwk by default.
@@ -92,10 +92,10 @@ no-op then, and the file is uploaded as a root file.
 **Build approach**
 
 1. **Standalone repository with its own config and signing (chosen).** `../mwc/mwk`, crate
-   `microwave-knife`, binary `mwk`, AGPL-3.0-only. The only duplicated logic is request signing
+   `microwave-client`, binary `mwk`, AGPL-3.0-only. The only duplicated logic is request signing
    (~250 lines) and the credential/config loader; both are small and get golden-vector tests.
    Independent releases, independent CI, usable against any server, no cross-repo path deps.
-2. **Crate inside the microwave-server workspace** (`crates/microwave-knife-cli`), reusing
+2. **Crate inside the microwave-server workspace** (`crates/microwave-client-cli`), reusing
    `microwave-crypto` and the workspace dependency set. Saves the duplication and keeps one
    version, but couples the client's release train, CI and license to the server, and the binary
    cannot be built without the server workspace.
@@ -125,7 +125,7 @@ v1 is done when all of this is true:
 
 ```
 mwk/
-  Cargo.toml                 # crate microwave-knife, [[bin]] name = "mwk"
+  Cargo.toml                 # crate microwave-client, [[bin]] name = "mwk"
   rust-toolchain.toml        # 1.94
   src/main.rs                # tokio::main, panic hook, exit code mapping
   src/cli.rs                 # clap command tree, global options, dispatch
