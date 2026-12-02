@@ -1123,6 +1123,7 @@ dependencies = [
  "microwave-client-config",
  "microwave-client-cookbook",
  "microwave-client-data-bag",
+ "microwave-client-ssh",
  "predicates",
  "rcgen",
  "reqwest",

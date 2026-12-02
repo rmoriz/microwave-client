@@ -17,6 +17,7 @@ use crate::commands::raw::RawArgs;
 use crate::commands::recipe::RecipeCommand;
 use crate::commands::role::RoleCommand;
 use crate::commands::search::SearchArgs;
+use crate::commands::ssh::SshArgs;
 use crate::commands::ssl::SslCommand;
 use crate::commands::status::StatusArgs;
 use crate::commands::tag::TagCommand;
@@ -222,6 +223,8 @@ pub enum Commands {
         #[command(subcommand)]
         command: BastionCommand,
     },
+    /// Run a command on Chef nodes over SSH.
+    Ssh(Box<SshArgs>),
 }
 
 pub fn run() -> i32 {
@@ -318,6 +321,7 @@ pub fn run() -> i32 {
             Commands::Config { command } => commands::config::run(&session, command).await,
             Commands::Ssl { command } => commands::ssl::run(&session, command).await,
             Commands::Bastion { command } => commands::bastion::run(&session, command).await,
+            Commands::Ssh(args) => commands::ssh::run(&session, *args).await,
         }
     });
 
