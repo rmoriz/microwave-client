@@ -64,6 +64,18 @@ pub fn render_script(opts: &BootstrapOptions) -> Result<String, BootstrapError> 
     script.push_str("fi\n");
     script.push_str("trap 'rm -rf \"$tmp_dir\"' EXIT INT TERM\n\n");
     script.push_str(
+        "if ! command -v base64 >/dev/null 2>&1; then\n  echo 'ERROR: base64 is required' >&2\n  exit 1\nfi\n\n",
+    );
+    if opts.guard_identity {
+        script.push_str(&identity_guard(&opts.node_name));
+    }
+    if let Some(preinstall) = &opts.install.preinstall_command {
+        script.push_str("(\n");
+        script.push_str(preinstall);
+        script.push_str("\n) || echo 'WARN: bootstrap preinstall command failed' >&2\n");
+    }
+    script.push_str(&install_block(&opts.install));
+    script.push_str(
         "write_file() {\n  file=$1\n  mode=$2\n  payload=$3\n  mkdir -p \"$(dirname \"$file\")\"\n  printf '%s' \"$payload\" | base64 -d > \"$file\"\n  chmod \"$mode\" \"$file\"\n}\n\n",
     );
 
@@ -120,6 +132,27 @@ fn validate(opts: &BootstrapOptions) -> Result<(), BootstrapError> {
     if opts.client_pem.trim().is_empty() {
         return Err(BootstrapError::Invalid("client private key is empty".into()));
     }
+    if !matches!(
+        opts.install.channel.as_str(),
+        "stable" | "current" | "unstable"
+    ) {
+        return Err(BootstrapError::Invalid(format!(
+            "unknown channel {:?}; expected stable, current or unstable",
+            opts.install.channel
+        )));
+    }
+    let version_valid = !opts.install.version.is_empty()
+        && opts
+            .install
+            .version
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
+    if !version_valid {
+        return Err(BootstrapError::Invalid(format!(
+            "invalid Cinc version {:?}",
+            opts.install.version
+        )));
+    }
     for cert in &opts.trusted_certs {
         let valid = !cert.name.is_empty()
             && cert
@@ -134,6 +167,59 @@ fn validate(opts: &BootstrapOptions) -> Result<(), BootstrapError> {
         }
     }
     Ok(())
+}
+
+fn identity_guard(node: &str) -> String {
+    format!(
+        r#"if [ -f /etc/cinc/client.rb ]; then
+  existing=$(sed -n 's/^[[:space:]]*node_name[[:space:]]*"\([^"]*\)".*/\1/p' /etc/cinc/client.rb | head -n 1)
+  if [ -z "$existing" ]; then
+    echo 'ERROR: /etc/cinc/client.rb has no node_name; rerun with -y to overwrite it' >&2
+    exit 1
+  fi
+  if [ "$existing" != {} ]; then
+    echo "ERROR: this host is already bootstrapped as $existing; rerun with -y to replace it with {}" >&2
+    exit 1
+  fi
+fi
+
+"#,
+        shell_quote(node),
+        shell_quote(node)
+    )
+}
+
+fn install_block(install: &InstallSettings) -> String {
+    let mut block = String::new();
+    if let Some(command) = &install.install_command {
+        block.push_str(command);
+        block.push('\n');
+        return block;
+    }
+    block.push_str("if ! command -v cinc-client >/dev/null 2>&1; then\n");
+    block.push_str("  if command -v curl >/dev/null 2>&1; then\n");
+    block.push_str(&format!(
+        "    curl -fsSL {} -o \"$tmp_dir/install.sh\" || fallback=1\n",
+        shell_quote(&install.url)
+    ));
+    block.push_str("  fi\n");
+    block.push_str("  if [ \"${fallback:-0}\" = 1 ] || ! command -v curl >/dev/null 2>&1; then\n");
+    block.push_str("    if command -v wget >/dev/null 2>&1; then\n");
+    block.push_str(&format!(
+        "      wget -qO \"$tmp_dir/install.sh\" {} || exit 1\n",
+        shell_quote(&install.url)
+    ));
+    block.push_str("    else\n");
+    block.push_str("      echo 'ERROR: neither curl nor wget is available' >&2\n");
+    block.push_str("      exit 1\n");
+    block.push_str("    fi\n");
+    block.push_str("  fi\n");
+    block.push_str(&format!(
+        "  sh \"$tmp_dir/install.sh\" -P cinc -c {} -v {}\n",
+        install.channel, install.version
+    ));
+    block.push_str("fi\n\n");
+    block
 }
 
 fn client_rb(opts: &BootstrapOptions) -> String {

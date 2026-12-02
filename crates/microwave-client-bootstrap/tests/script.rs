@@ -111,3 +111,75 @@ fn omits_secret_certs_and_ssl_when_not_configured() {
     assert!(!client_rb.contains("verify_api_cert"));
     assert!(!script.contains("/etc/cinc/encrypted_data_bag_secret"));
 }
+
+#[test]
+fn default_install_uses_cinc_only_and_skips_when_installed() {
+    let script = render_script(&options()).unwrap();
+    assert!(script.contains("command -v cinc-client"));
+    assert!(script.contains("curl -fsSL"));
+    assert!(script.contains("wget"));
+    assert!(script.contains("sh \"$tmp_dir/install.sh\" -P cinc -c stable -v 18.8.11"));
+    assert!(script.contains("neither curl nor wget"));
+    assert!(!script.contains(" -P chef"));
+}
+
+#[test]
+fn a_custom_install_command_replaces_the_download_and_always_runs() {
+    let mut opts = options();
+    opts.install.install_command = Some("echo custom-install".into());
+    let script = render_script(&opts).unwrap();
+    assert!(script.contains("echo custom-install"));
+    assert!(!script.contains("curl -fsSL"));
+}
+
+#[test]
+fn preinstall_runs_before_the_install_and_is_non_fatal() {
+    let mut opts = options();
+    opts.install.preinstall_command = Some("mkdir -p /etc/chef".into());
+    let script = render_script(&opts).unwrap();
+    let preinstall = script.find("mkdir -p /etc/chef").unwrap();
+    let install = script.find("command -v cinc-client").unwrap();
+    assert!(preinstall < install);
+    assert!(script.contains("WARN: bootstrap preinstall command failed"));
+}
+
+#[test]
+fn the_identity_guard_is_rendered_only_without_yes() {
+    let guarded = render_script(&options()).unwrap();
+    assert!(guarded.contains("/etc/cinc/client.rb"));
+    assert!(guarded.contains("rerun with -y"));
+
+    let mut opts = options();
+    opts.guard_identity = false;
+    let unguarded = render_script(&opts).unwrap();
+    assert!(!unguarded.contains("rerun with -y"));
+}
+
+#[cfg(unix)]
+#[test]
+fn rendered_script_is_valid_posix_sh() {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    let script = render_script(&options()).unwrap();
+    let mut child = Command::new("sh")
+        .arg("-n")
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(script.as_bytes())
+        .unwrap();
+    assert!(child.wait().unwrap().success());
+}
+
+#[test]
+fn rejects_an_unknown_channel() {
+    let mut opts = options();
+    opts.install.channel = "beta".into();
+    let error = render_script(&opts).unwrap_err().to_string();
+    assert!(error.contains("channel"), "{error}");
+}
