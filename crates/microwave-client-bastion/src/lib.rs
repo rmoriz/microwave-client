@@ -155,15 +155,18 @@ fn env_non_empty(name: &str) -> Option<String> {
         .filter(|value| !value.is_empty())
 }
 
-/// The ControlMaster socket lives in a short, user-private `/tmp` directory:
-/// `$HOME/.chef/...` easily exceeds the ~104-byte Unix socket path limit.
-fn control_path(home: &Path, port: u16) -> Result<PathBuf, BastionError> {
+/// The ControlMaster socket lives in a short, user- and home-private `/tmp`
+/// directory: `$HOME/.chef/...` easily exceeds the ~104-byte Unix socket path
+/// limit, and keying by the home directory keeps test `HOME`s (and separate
+/// installations) from sharing sockets with the real one.
+pub fn control_path(home: &Path, port: u16) -> Result<PathBuf, BastionError> {
+    let tag = home_tag(home);
     #[cfg(unix)]
     {
         use std::os::unix::fs::{MetadataExt, PermissionsExt};
         if let Ok(metadata) = std::fs::metadata(home) {
             let uid = metadata.uid();
-            let directory = Path::new("/tmp").join(format!("mwc-{uid}"));
+            let directory = Path::new("/tmp").join(format!("mwc-{uid}-{tag}"));
             match std::fs::symlink_metadata(&directory) {
                 Ok(existing) if existing.is_dir() && existing.uid() == uid => {}
                 Ok(_) => {
@@ -210,7 +213,17 @@ fn control_path(home: &Path, port: u16) -> Result<PathBuf, BastionError> {
             return Ok(directory.join(format!("bastion-{port}.sock")));
         }
     }
-    Ok(std::env::temp_dir().join(format!("mwc-bastion-{port}.sock")))
+    Ok(std::env::temp_dir().join(format!("mwc-{tag}-bastion-{port}.sock")))
+}
+
+/// A short, stable FNV-1a tag for a home directory.
+fn home_tag(home: &Path) -> String {
+    let mut hash: u32 = 0x811c_9dc5;
+    for byte in home.as_os_str().as_encoded_bytes() {
+        hash ^= u32::from(*byte);
+        hash = hash.wrapping_mul(0x0100_0193);
+    }
+    format!("{hash:08x}")
 }
 
 pub fn home_dir() -> PathBuf {
@@ -671,6 +684,19 @@ mod tests {
         assert_eq!(other.host, settings.host);
         assert_eq!(other.user, settings.user);
         assert_eq!(other.preferred_port, settings.preferred_port);
+    }
+
+    #[test]
+    fn control_sockets_are_isolated_per_home_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let first = control_path(dir.path(), 4443).unwrap();
+        let second = control_path(other.path(), 4443).unwrap();
+        assert_ne!(
+            first, second,
+            "a test HOME must not share /tmp sockets with the real one"
+        );
+        assert!(first.as_os_str().len() < 100, "{}", first.display());
     }
 
     #[test]

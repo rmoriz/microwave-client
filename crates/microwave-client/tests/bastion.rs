@@ -98,14 +98,10 @@ fn free_port() -> u16 {
     listener.local_addr().unwrap().port()
 }
 
-/// Where the control socket for `port` lives, mirroring `Settings`.
+/// Where the control socket for `port` lives, as the bastion crate computes it.
 #[cfg(unix)]
 fn control_socket(home: &Path, port: u16) -> PathBuf {
-    use std::os::unix::fs::MetadataExt;
-    let uid = std::fs::metadata(home).unwrap().uid();
-    PathBuf::from("/tmp")
-        .join(format!("mwc-{uid}"))
-        .join(format!("bastion-{port}.sock"))
+    microwave_client_bastion::control_path(home, port).unwrap()
 }
 
 fn append_config(env: &Env, lines: &str) {

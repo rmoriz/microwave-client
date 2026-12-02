@@ -39,6 +39,7 @@ assert_cmd.workspace = true
 base64.workspace = true
 chrono.workspace = true
 md-5.workspace = true
+microwave-client-bastion = { path = "../microwave-client-bastion" }
 predicates.workspace = true
 rcgen.workspace = true
 tempfile.workspace = true
