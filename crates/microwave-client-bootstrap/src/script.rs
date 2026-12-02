@@ -80,7 +80,11 @@ pub fn render_script(opts: &BootstrapOptions) -> Result<String, BootstrapError> 
     );
 
     script.push_str("mkdir -p /etc/cinc\n");
-    script.push_str(&file_block("/etc/cinc/client.pem", 600, opts.client_pem.as_bytes()));
+    script.push_str(&file_block(
+        "/etc/cinc/client.pem",
+        600,
+        opts.client_pem.as_bytes(),
+    ));
     if let Some(secret) = &opts.secret {
         script.push_str(&file_block(
             "/etc/cinc/encrypted_data_bag_secret",
@@ -130,7 +134,9 @@ fn validate(opts: &BootstrapOptions) -> Result<(), BootstrapError> {
         return Err(BootstrapError::Invalid("chef_server_url is empty".into()));
     }
     if opts.client_pem.trim().is_empty() {
-        return Err(BootstrapError::Invalid("client private key is empty".into()));
+        return Err(BootstrapError::Invalid(
+            "client private key is empty".into(),
+        ));
     }
     if !matches!(
         opts.install.channel.as_str(),
@@ -228,10 +234,7 @@ fn client_rb(opts: &BootstrapOptions) -> String {
         "chef_server_url \"{}\"\n",
         ruby_string(&opts.chef_server_url)
     ));
-    content.push_str(&format!(
-        "node_name \"{}\"\n",
-        ruby_string(&opts.node_name)
-    ));
+    content.push_str(&format!("node_name \"{}\"\n", ruby_string(&opts.node_name)));
     if let Some(mode) = opts.ssl_verify_mode {
         let mode = match mode {
             NodeSslVerifyMode::Peer => "verify_peer",
@@ -247,9 +250,7 @@ fn client_rb(opts: &BootstrapOptions) -> String {
     }
     content.push_str("log_location STDOUT\n");
     if opts.secret.is_some() {
-        content.push_str(
-            "encrypted_data_bag_secret \"/etc/cinc/encrypted_data_bag_secret\"\n",
-        );
+        content.push_str("encrypted_data_bag_secret \"/etc/cinc/encrypted_data_bag_secret\"\n");
     }
     if !opts.trusted_certs.is_empty() {
         content.push_str("trusted_certs_dir \"/etc/cinc/trusted_certs\"\n");

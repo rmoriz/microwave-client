@@ -76,9 +76,7 @@ fn copies_a_binary_data_bag_secret_and_references_it() {
     );
     assert!(script.contains("write_file '/etc/cinc/encrypted_data_bag_secret' 600 "));
     let client_rb = String::from_utf8(payload(&script, "/etc/cinc/client.rb")).unwrap();
-    assert!(client_rb.contains(
-        "encrypted_data_bag_secret \"/etc/cinc/encrypted_data_bag_secret\""
-    ));
+    assert!(client_rb.contains("encrypted_data_bag_secret \"/etc/cinc/encrypted_data_bag_secret\""));
 }
 
 #[test]
