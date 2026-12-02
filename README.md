@@ -75,7 +75,8 @@ are honoured like knife.
    nearest ancestor `.chef`, then `~/.chef`
 4. `config_d_dir` files
 5. `~/.microwave/client.toml`
-6. the nearest `.microwave/client.toml` from the working directory upwards
+6. every `.microwave/client.toml` from the working directory upwards, applied
+   from the outermost directory inwards so the nearest file wins per key
 7. defaults: login name, `<name>.pem`/`user.pem` key discovery
 
 `knife.rb` is Ruby. `mwc` evaluates a strict subset and fails with `file:line`
@@ -99,7 +100,7 @@ Conditionals, `require`, heredocs, blocks, and method chains are rejected.
 Optional, in addition to `knife.rb`:
 
 ```toml
-# ~/.microwave/client.toml or <project>/.microwave/client.toml
+# ~/.microwave/client.toml or any <dir>/.microwave/client.toml up the tree
 node_name       = "alice"
 chef_server_url = "https://chef.example/organizations/acme"
 client_key      = "keys/alice.pem"      # relative to this file

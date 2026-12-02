@@ -48,15 +48,16 @@ impl Config {
             }
         }
 
-        // mwc-specific TOML: the home file first, then the nearest project file.
+        // mwc-specific TOML: the home file is the global fallback, then every
+        // project file from the outermost ancestor down to the working
+        // directory, so the nearest file wins per key.
         let home_toml = locations.home.join(".microwave/client.toml");
-        if home_toml.is_file() {
+        let project_tomls = project_client_tomls(locations);
+        if home_toml.is_file() && !project_tomls.contains(&home_toml) {
             super::client_toml::load(&home_toml, &mut config)?;
         }
-        if let Some(project_toml) = project_client_toml(locations) {
-            if project_toml != home_toml {
-                super::client_toml::load(&project_toml, &mut config)?;
-            }
+        for project_toml in project_tomls {
+            super::client_toml::load(&project_toml, &mut config)?;
         }
 
         let mut overrides_map = std::collections::BTreeMap::new();
@@ -104,12 +105,15 @@ impl Config {
     }
 }
 
-fn project_client_toml(locations: &Locations) -> Option<PathBuf> {
-    locations
+fn project_client_tomls(locations: &Locations) -> Vec<PathBuf> {
+    let mut files: Vec<PathBuf> = locations
         .cwd
         .ancestors()
         .map(|ancestor| ancestor.join(".microwave/client.toml"))
-        .find(|path| path.is_file())
+        .filter(|path| path.is_file())
+        .collect();
+    files.reverse();
+    files
 }
 
 fn discover_config_file(locations: &Locations) -> Option<PathBuf> {

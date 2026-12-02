@@ -1,8 +1,10 @@
 //! mwc-specific TOML configuration.
 //!
-//! Files live at `~/.microwave/client.toml` and `<project>/.microwave/client.toml`.
-//! The project file wins over the home file; both win over `knife.rb` and the
-//! credentials profile, and CLI flags still win over everything.
+//! Files live at `~/.microwave/client.toml` and at every ancestor
+//! `<dir>/.microwave/client.toml` from the working directory upwards. All of
+//! them are layered from the outermost directory inwards, so the nearest file
+//! wins per key; project files win over the home file, both win over `knife.rb`
+//! and the credentials profile, and CLI flags still win over everything.
 //!
 //! The TOML mirrors the config keys, with two convenience tables:
 //! `[knife]` (same as `knife[...]` in knife.rb), `[bastion]` (mapped to the

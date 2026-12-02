@@ -163,6 +163,41 @@ fn the_nearest_project_file_wins_over_home() {
 }
 
 #[test]
+fn every_ancestor_file_applies_and_the_nearest_wins() {
+    let dir = tempfile::tempdir().unwrap();
+    let locations = locations(dir.path());
+    std::fs::create_dir_all(&locations.cwd).unwrap();
+    write(
+        &dir.path().join("project/.microwave/client.toml"),
+        r#"
+node_name = "outer"
+chef_server_url = "https://outer.example"
+
+[knife]
+log_level = "debug"
+"#,
+    );
+    write(
+        &dir.path().join("project/sub/.microwave/client.toml"),
+        "node_name = \"inner\"\nchef_server_url = \"https://inner.example\"\n",
+    );
+
+    let config = resolve(&locations, Overrides::default()).unwrap();
+    assert_eq!(config.node_name.as_deref(), Some("inner"));
+    assert_eq!(
+        config.chef_server_url.as_deref(),
+        Some("https://inner.example")
+    );
+    assert_eq!(
+        config
+            .knife
+            .get("log_level")
+            .and_then(|value| value.as_str()),
+        Some("debug")
+    );
+}
+
+#[test]
 fn toml_wins_over_knife_rb_and_cli_wins_over_toml() {
     let dir = tempfile::tempdir().unwrap();
     let locations = locations(dir.path());
