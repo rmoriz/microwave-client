@@ -2,8 +2,10 @@
 
 pub mod error;
 pub mod script;
+pub mod ssh;
 
 pub use error::BootstrapError;
 pub use script::{
     render_script, BootstrapOptions, InstallSettings, NodeSslVerifyMode, TrustedCert,
 };
+pub use ssh::{run_ssh, run_with, ssh_argv, HostKeyPolicy, SshSettings};

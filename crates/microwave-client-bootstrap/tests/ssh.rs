@@ -1,0 +1,66 @@
+use microwave_client_bootstrap::{run_with, ssh_argv, HostKeyPolicy, SshSettings};
+
+fn settings() -> SshSettings {
+    SshSettings {
+        target: "alice@web1".into(),
+        port: Some(2222),
+        identity_file: Some("/keys/id".into()),
+        forward_agent: true,
+        gateway: Some("bastion".into()),
+        host_key: HostKeyPolicy::Always,
+        sudo: true,
+    }
+}
+
+#[test]
+fn builds_the_openssh_argv_in_a_stable_order() {
+    assert_eq!(
+        ssh_argv(&settings()),
+        vec![
+            "-T",
+            "-A",
+            "-i",
+            "/keys/id",
+            "-p",
+            "2222",
+            "-J",
+            "bastion",
+            "-o",
+            "StrictHostKeyChecking=yes",
+            "alice@web1",
+            "sudo -n sh -s",
+        ]
+    );
+}
+
+#[test]
+fn no_sudo_disables_the_wrapper_and_never_accepts_keys_silently() {
+    let mut ssh = settings();
+    ssh.sudo = false;
+    ssh.host_key = HostKeyPolicy::Never;
+    let argv = ssh_argv(&ssh);
+    assert!(argv.contains(&"sh -s".to_string()));
+    assert!(argv.contains(&"StrictHostKeyChecking=no".to_string()));
+    assert!(argv.contains(&"UserKnownHostsFile=/dev/null".to_string()));
+}
+
+#[cfg(unix)]
+#[test]
+fn sends_the_script_on_stdin_and_returns_the_remote_status() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("ssh");
+    let stdin = dir.path().join("stdin");
+    std::fs::write(&script, "#!/bin/sh\ncat > \"$1\"\nexit 7\n").unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let code = run_with(
+        script.to_str().unwrap(),
+        &[stdin.to_str().unwrap().to_string()],
+        b"hello",
+    )
+    .unwrap();
+    assert_eq!(code, 7);
+    assert_eq!(std::fs::read(&stdin).unwrap(), b"hello");
+}
