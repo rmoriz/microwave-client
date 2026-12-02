@@ -7,6 +7,17 @@ conforming Chef Infra Server.
 The tool is named `mwk` only; it installs no `knife` alias and never shadows an
 existing Ruby knife.
 
+## Workspace
+
+| Crate | Contents |
+|---|---|
+| `microwave-auth` | RSA keys, X-Ops-Sign 1.3, fingerprints |
+| `microwave-config` | Config model, credentials TOML, `knife.rb` subset, discovery |
+| `microwave-api` | Signed HTTP client, URL encoding, API errors |
+| `microwave-cookbook` | `metadata.json`, chefignore, manifest, upload/download |
+| `microwave-bastion` | SSH ControlMaster tunnel, state, `/_status` probe |
+| `microwave-knife` | CLI, commands, models, editor, render, binary `mwk` |
+
 ## Status
 
 v1 ("workstation minimum") covers configuration, signed requests, object CRUD,
@@ -22,9 +33,9 @@ yet. See [Known gaps](#known-gaps).
 ## Install
 
 ```sh
-cargo install --path .
+cargo install --path crates/microwave-knife
 # or
-cargo build --release   # target/release/mwk
+cargo build --release -p microwave-knife   # target/release/mwk
 ```
 
 Targets: Linux (x86_64, aarch64) and macOS (aarch64). Windows is out of scope

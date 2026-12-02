@@ -1005,6 +1005,75 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
+name = "microwave-api"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "chrono",
+ "futures-util",
+ "microwave-auth",
+ "microwave-config",
+ "reqwest",
+ "rsa",
+ "rustls",
+ "serde_json",
+ "sha2",
+ "thiserror",
+ "tokio",
+ "wiremock",
+]
+
+[[package]]
+name = "microwave-auth"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "chrono",
+ "rsa",
+ "serde_json",
+ "sha1",
+ "sha2",
+ "thiserror",
+]
+
+[[package]]
+name = "microwave-bastion"
+version = "0.1.0"
+dependencies = [
+ "microwave-config",
+ "reqwest",
+ "rustls",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tokio",
+]
+
+[[package]]
+name = "microwave-config"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "toml",
+]
+
+[[package]]
+name = "microwave-cookbook"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "futures-util",
+ "md-5",
+ "microwave-api",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tokio",
+]
+
+[[package]]
 name = "microwave-knife"
 version = "0.1.0"
 dependencies = [
@@ -1012,24 +1081,24 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "clap",
- "futures-util",
  "md-5",
+ "microwave-api",
+ "microwave-auth",
+ "microwave-bastion",
+ "microwave-config",
+ "microwave-cookbook",
  "predicates",
  "rcgen",
  "reqwest",
- "rsa",
  "rustls",
  "rustls-native-certs",
  "rustls-pemfile",
  "serde_json",
  "serde_yaml_ng",
- "sha1",
- "sha2",
  "tempfile",
  "thiserror",
  "tokio",
  "tokio-rustls",
- "toml",
  "wiremock",
  "x509-parser",
 ]

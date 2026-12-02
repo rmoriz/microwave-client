@@ -1,0 +1,18 @@
+[package]
+name = "microwave-bastion"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "OpenSSH SOCKS bastion tunnel for the Chef Infra Server API"
+
+[dependencies]
+microwave-config = { path = "../microwave-config" }
+reqwest.workspace = true
+rustls.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

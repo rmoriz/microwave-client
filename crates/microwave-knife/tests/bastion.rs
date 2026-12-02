@@ -1,0 +1,309 @@
+mod common;
+
+use std::path::{Path, PathBuf};
+
+use assert_cmd::Command;
+use common::start_socks5;
+use predicates::prelude::*;
+use wiremock::matchers::{method, path};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+const KEY_PEM: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../fixtures/signing/key.pem"
+));
+
+struct Env {
+    home: PathBuf,
+    config: PathBuf,
+    log: PathBuf,
+    marker: PathBuf,
+    script: PathBuf,
+}
+
+fn setup(dir: &Path, port: u16, server_url: &str) -> Env {
+    let home = dir.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let config = dir.join("knife.rb");
+    std::fs::write(
+        &config,
+        format!(
+            "chef_server_url {server_url:?}\nknife[:bastion_host] = \"bastion.example.net\"\nknife[:bastion_user] = \"alice\"\nknife[:bastion_local_port] = {port}\n"
+        ),
+    )
+    .unwrap();
+
+    let log = dir.join("ssh.log");
+    let marker = dir.join("ssh.marker");
+    let script = dir.join("ssh");
+    std::fs::write(
+        &script,
+        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$MWK_TEST_SSH_LOG\"\ncase \"$*\" in\n  *\"-O check\"*) [ -f \"$MWK_TEST_SSH_MARKER\" ] && exit 0 || exit 1 ;;\n  *\"-O exit\"*) rm -f \"$MWK_TEST_SSH_MARKER\"; exit 0 ;;\n  *) touch \"$MWK_TEST_SSH_MARKER\"; exit 0 ;;\nesac\n",
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    Env {
+        home,
+        config,
+        log,
+        marker,
+        script,
+    }
+}
+
+fn mwk(env: &Env) -> Command {
+    let mut command = Command::cargo_bin("mwk").unwrap();
+    command
+        .env("HOME", &env.home)
+        .current_dir(&env.home)
+        .env("MWK_SSH", &env.script)
+        .env("MWK_TEST_SSH_LOG", &env.log)
+        .env("MWK_TEST_SSH_MARKER", &env.marker)
+        .env_remove("CHEF_PROFILE")
+        .env_remove("CHEF_CREDENTIALS_FILE")
+        .env_remove("KNIFE_HOME")
+        .env_remove("CHEF_USER")
+        .env_remove("USER")
+        .env_remove("LOGNAME");
+    command
+}
+
+fn ssh_log(env: &Env) -> String {
+    std::fs::read_to_string(&env.log).unwrap_or_default()
+}
+
+fn append_config(env: &Env, lines: &str) {
+    let mut contents = std::fs::read_to_string(&env.config).unwrap();
+    contents.push_str(lines);
+    std::fs::write(&env.config, contents).unwrap();
+}
+
+#[test]
+fn start_creates_the_tunnel_state_and_stop_closes_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = setup(dir.path(), 4443, "https://chef.example/organizations/e2e");
+
+    mwk(&env)
+        .args(["-c", env.config.to_str().unwrap(), "bastion", "start"])
+        .assert()
+        .code(0)
+        .stdout(
+            predicate::str::contains("Bastion host: alice@bastion.example.net")
+                .and(predicate::str::contains("Local port: 4443"))
+                .and(predicate::str::contains(
+                    "OK:   Successfully started proxy on port 4443",
+                )),
+        );
+
+    assert!(env.marker.exists());
+    assert!(env.home.join(".chef/bastion.json").exists());
+    let log = ssh_log(&env);
+    assert!(log.contains("-D 127.0.0.1:4443"), "{log}");
+    assert!(log.contains("sleep 600"), "{log}");
+    assert!(log.contains("alice@bastion.example.net"), "{log}");
+
+    mwk(&env)
+        .args(["-c", env.config.to_str().unwrap(), "bastion", "stop"])
+        .assert()
+        .code(0)
+        .stdout(predicate::str::contains(
+            "OK:   Tunnel closed, you're safe now",
+        ));
+
+    assert!(!env.marker.exists());
+    assert!(!env.home.join(".chef/bastion.json").exists());
+    assert!(ssh_log(&env).contains("-O exit"), "{}", ssh_log(&env));
+}
+
+#[test]
+fn timeout_is_clamped_to_one_hour() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = setup(dir.path(), 4443, "https://chef.example/organizations/e2e");
+
+    mwk(&env)
+        .args([
+            "-c",
+            env.config.to_str().unwrap(),
+            "bastion",
+            "start",
+            "--timeout",
+            "99999",
+        ])
+        .assert()
+        .code(0);
+
+    assert!(ssh_log(&env).contains("sleep 3600"), "{}", ssh_log(&env));
+}
+
+#[test]
+fn status_and_stop_report_a_closed_tunnel() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = setup(dir.path(), 4443, "https://chef.example/organizations/e2e");
+
+    for subcommand in ["status", "stop"] {
+        mwk(&env)
+            .args(["-c", env.config.to_str().unwrap(), "bastion", subcommand])
+            .assert()
+            .code(1)
+            .stderr(predicate::str::contains("Tunnel is not open on port 4443"));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn status_probes_status_through_the_socks_proxy() {
+    let socks = start_socks5().await;
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/_status"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({"status": "pong"})),
+        )
+        .mount(&server)
+        .await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let env = setup(dir.path(), socks.addr.port(), &server.uri());
+    std::fs::write(&env.marker, b"").unwrap();
+
+    mwk(&env)
+        .args(["-c", env.config.to_str().unwrap(), "bastion", "status"])
+        .assert()
+        .code(0)
+        .stdout(predicate::str::contains(
+            "OK:   The tunnel is up and running",
+        ));
+
+    assert!(
+        socks.connections.load(std::sync::atomic::Ordering::SeqCst) >= 2,
+        "the status probe must go through the SOCKS proxy"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn chef_requests_are_routed_through_the_bastion() {
+    let socks = start_socks5().await;
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/organizations/e2e/nodes"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "web1": "https://chef.example/nodes/web1"
+        })))
+        .mount(&server)
+        .await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let env = setup(
+        dir.path(),
+        socks.addr.port(),
+        &format!("{}/organizations/e2e", server.uri()),
+    );
+    let key = dir.path().join("pivotal.pem");
+    std::fs::write(&key, KEY_PEM).unwrap();
+
+    mwk(&env)
+        .args([
+            "-c",
+            env.config.to_str().unwrap(),
+            "-u",
+            "pivotal",
+            "-k",
+            key.to_str().unwrap(),
+            "node",
+            "list",
+        ])
+        .assert()
+        .code(0)
+        .stdout("web1\n");
+
+    assert!(
+        socks.connections.load(std::sync::atomic::Ordering::SeqCst) >= 1,
+        "the API request must go through the SOCKS proxy"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn node_list_auto_starts_the_tunnel() {
+    let socks = start_socks5().await;
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/organizations/e2e/nodes"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "web1": "https://chef.example/nodes/web1"
+        })))
+        .mount(&server)
+        .await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let env = setup(
+        dir.path(),
+        socks.addr.port(),
+        &format!("{}/organizations/e2e", server.uri()),
+    );
+    append_config(&env, "knife[:bastion_timeout] = 120\n");
+    let key = dir.path().join("pivotal.pem");
+    std::fs::write(&key, KEY_PEM).unwrap();
+
+    mwk(&env)
+        .args([
+            "-c",
+            env.config.to_str().unwrap(),
+            "-u",
+            "pivotal",
+            "-k",
+            key.to_str().unwrap(),
+            "node",
+            "list",
+        ])
+        .assert()
+        .code(0)
+        .stdout("web1\n");
+
+    assert!(
+        env.marker.exists(),
+        "the tunnel must have been auto-started"
+    );
+    assert!(ssh_log(&env).contains("sleep 120"), "{}", ssh_log(&env));
+    assert!(env.home.join(".chef/bastion.json").exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn auto_start_can_be_disabled() {
+    let server = MockServer::start().await;
+    let port = {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.local_addr().unwrap().port()
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let env = setup(
+        dir.path(),
+        port,
+        &format!("{}/organizations/e2e", server.uri()),
+    );
+    append_config(&env, "knife[:bastion_auto_start] = false\n");
+    let key = dir.path().join("pivotal.pem");
+    std::fs::write(&key, KEY_PEM).unwrap();
+
+    mwk(&env)
+        .args([
+            "-c",
+            env.config.to_str().unwrap(),
+            "-u",
+            "pivotal",
+            "-k",
+            key.to_str().unwrap(),
+            "node",
+            "list",
+        ])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("Start it with"));
+
+    assert!(!env.marker.exists());
+    assert!(!ssh_log(&env).contains("-D "), "{}", ssh_log(&env));
+}

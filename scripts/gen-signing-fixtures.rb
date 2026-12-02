@@ -13,7 +13,7 @@ require "openssl"
 require "mixlib/authentication/signedheaderauth"
 
 root = File.expand_path("..", __dir__)
-key = OpenSSL::PKey::RSA.new(File.read(File.join(root, "tests/fixtures/signing/key.pem")))
+key = OpenSSL::PKey::RSA.new(File.read(File.join(root, "fixtures/signing/key.pem")))
 
 cases = [
   {
@@ -63,6 +63,6 @@ cases.each do |example|
   example["headers"] = signing.sign(key).transform_keys(&:to_s)
 end
 
-path = File.join(root, "tests/fixtures/signing/cases.json")
+path = File.join(root, "fixtures/signing/cases.json")
 File.write(path, JSON.pretty_generate(cases) + "\n")
 puts "wrote #{path} (#{cases.length} cases)"

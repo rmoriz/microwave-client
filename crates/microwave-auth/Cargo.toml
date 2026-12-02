@@ -1,0 +1,18 @@
+[package]
+name = "microwave-auth"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "RSA keys and X-Ops-Sign request signing for the Chef Infra Server API"
+
+[dependencies]
+base64.workspace = true
+chrono.workspace = true
+rsa.workspace = true
+sha1.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
