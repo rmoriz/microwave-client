@@ -199,8 +199,10 @@ top-level `secret` / `secret_file` in the config file. A config that sets both
   - existing item unencrypted or absent: encrypt the plaintext file when
     encryption was requested (`--encrypt` or a CLI secret); otherwise save it
     plaintext as today.
-  - file item mixed or already encrypted and the server item unencrypted:
+  - file item already encrypted and the server item unencrypted or absent:
     save the file payload as-is; no double encryption.
+  - file item mixed (some envelopes, some plaintext): always an error before
+    the API write, regardless of the server item.
   A folder is processed in sorted order as today. "Unchanged" therefore means
   the payload, not skipping the upload.
 - **messages**: `Encrypting data bag using provided secret.`,
