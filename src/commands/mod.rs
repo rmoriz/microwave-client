@@ -58,6 +58,23 @@ impl Session {
     pub async fn api(&self) -> Result<&ApiClient, CliError> {
         self.api
             .get_or_try_init(|| async {
+                if crate::bastion::auto_start_enabled(&self.config) {
+                    if let Some(settings) = crate::bastion::Settings::from_config(&self.config)
+                        .map_err(|error| CliError::Message(error.to_string()))?
+                    {
+                        if !crate::bastion::master_running(&settings) {
+                            let timeout = crate::bastion::configured_timeout(&self.config);
+                            eprintln!(
+                                "Starting bastion tunnel to {} on port {} (timeout {timeout}s)",
+                                settings.target(),
+                                settings.local_port
+                            );
+                            crate::bastion::start_tunnel(&settings, timeout)
+                                .await
+                                .map_err(|error| CliError::Message(error.to_string()))?;
+                        }
+                    }
+                }
                 ApiClient::new(&self.config, self.ui.verbosity).map_err(CliError::from)
             })
             .await

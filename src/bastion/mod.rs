@@ -151,6 +151,66 @@ pub fn ssh_binary() -> String {
         .unwrap_or_else(|| "ssh".to_string())
 }
 
+/// Whether an API command may start the tunnel on demand.
+pub fn auto_start_enabled(config: &Config) -> bool {
+    if let Ok(value) = std::env::var("MWK_BASTION_AUTO_START") {
+        if matches!(
+            value.trim().to_ascii_lowercase().as_str(),
+            "0" | "false" | "no" | "off"
+        ) {
+            return false;
+        }
+    }
+    match config.knife.get("bastion_auto_start") {
+        Some(Value::Bool(enabled)) => *enabled,
+        Some(Value::String(value)) => !matches!(
+            value.trim().to_ascii_lowercase().as_str(),
+            "0" | "false" | "no" | "off"
+        ),
+        _ => true,
+    }
+}
+
+/// Timeout used by auto-start, from `knife[:bastion_timeout]`.
+pub fn configured_timeout(config: &Config) -> u64 {
+    let value = config.knife.get("bastion_timeout");
+    let seconds = match value {
+        Some(Value::Number(number)) => number.as_u64(),
+        Some(Value::String(text)) => text.trim().parse::<u64>().ok(),
+        _ => None,
+    }
+    .unwrap_or(DEFAULT_TIMEOUT);
+    seconds.clamp(1, MAX_TIMEOUT)
+}
+
+/// Start (or restart) the ControlMaster and record the tunnel state.
+pub async fn start_tunnel(settings: &Settings, timeout: u64) -> Result<State, BastionError> {
+    let timeout = timeout.clamp(1, MAX_TIMEOUT);
+    if master_running(settings) {
+        let _ = run_ssh(&exit_args(settings), true);
+        remove_state(&settings.home);
+        let _ = std::fs::remove_file(&settings.control_path);
+    }
+
+    let status = run_ssh(&start_args(settings, timeout), false)?;
+    if !status.success() {
+        return Err(BastionError::StartFailed(status.code().unwrap_or(1)));
+    }
+
+    let mut up = false;
+    for _ in 0..40 {
+        if master_running(settings) {
+            up = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    if !up {
+        return Err(BastionError::NotReady);
+    }
+    write_state(settings, timeout)
+}
+
 pub fn start_args(settings: &Settings, timeout: u64) -> Vec<String> {
     let timeout = timeout.clamp(1, MAX_TIMEOUT);
     vec![

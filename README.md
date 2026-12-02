@@ -142,8 +142,13 @@ knife[:bastion_network] = "corp"    # optional, only a token reminder
 (`ssh -f -n -M -S ~/.chef/bastion-<port>.sock -D 127.0.0.1:<port> … sleep
 <timeout>`), default 600 s, maximum 3600 s. While `bastion_host` is configured,
 every request (API, sandbox uploads/downs) is routed through
-`socks5h://127.0.0.1:<port>` automatically; commands fail with a hint until the
-tunnel is started. `mwk bastion status` checks the control socket, the SOCKS
+`socks5h://127.0.0.1:<port>` automatically.
+
+API commands **auto-start** the tunnel when it is not running, so
+`mwk node list` works without a separate `bastion start`. Auto-start uses
+`knife[:bastion_timeout]` (default 600, maximum 3600). Disable it with
+`knife[:bastion_auto_start] = false` or `MWK_BASTION_AUTO_START=0`; commands
+then fail with a hint until `mwk bastion start` is run. `mwk bastion status` checks the control socket, the SOCKS
 port and an unsigned `GET /_status` through the tunnel. `mwk bastion stop`
 exits the master. The state file is `~/.chef/bastion.json` (0600).
 
@@ -182,6 +187,8 @@ Requests use `X-Ops-Sign` protocol 1.3 only: SHA-256 with PKCS#1 v1.5
   `knife.rb`; `config show` reflects the active profile only.
 - With `bastion_host` configured, `http_proxy`/`https_proxy` are ignored; the
   bastion SOCKS proxy is the only route.
+- API commands auto-start a missing bastion tunnel (opt out with
+  `knife[:bastion_auto_start] = false` or `MWK_BASTION_AUTO_START=0`).
 
 ## Exit codes
 

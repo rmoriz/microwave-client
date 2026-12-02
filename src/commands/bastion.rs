@@ -7,7 +7,7 @@ use clap::{Args, Subcommand};
 
 use crate::bastion::{
     self, chef_host, exit_args, master_running, probe_status, read_state, remove_state, run_ssh,
-    start_args, write_state, BastionError, Settings, MAX_TIMEOUT,
+    start_tunnel, BastionError, Settings, MAX_TIMEOUT,
 };
 use crate::commands::{CliError, Session};
 
@@ -88,24 +88,7 @@ async fn start(session: &Session, args: StartArgs) -> Result<(), CliError> {
         println!("Please make sure to use your {network} token");
     }
 
-    let status = run_ssh(&start_args(&settings, timeout), false).map_err(fail)?;
-    if !status.success() {
-        return Err(fail(BastionError::StartFailed(status.code().unwrap_or(1))));
-    }
-
-    let mut up = false;
-    for _ in 0..40 {
-        if master_running(&settings) {
-            up = true;
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    if !up {
-        return Err(fail(BastionError::NotReady));
-    }
-
-    write_state(&settings, timeout).map_err(fail)?;
+    start_tunnel(&settings, timeout).await.map_err(fail)?;
     println!(
         "OK:   Successfully started proxy on port {}",
         settings.local_port

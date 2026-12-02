@@ -35,8 +35,13 @@ knife[:bastion_local_port] = 4443         # optional, default 4443
 - Port: integer or numeric string, 1..=65535, default 4443.
 - Auto-routing: whenever `bastion_host` is configured, every Chef request
   (API, sandbox uploads and downloads) goes through
-  `socks5h://127.0.0.1:<port>`. This matches the plugin: commands fail with a
-  hint until `mwk bastion start` has run.
+  `socks5h://127.0.0.1:<port>`.
+- Auto-start: when an API command finds no live ControlMaster, it starts one
+  before the first request (timeout from `knife[:bastion_timeout]`, default
+  600, max 3600). `knife[:bastion_auto_start] = false` or
+  `MWK_BASTION_AUTO_START=0` restores the explicit-start behaviour. Commands
+  that do not use the API (`config`, `ssl`, `bastion status/stop`) never
+  auto-start.
 - An explicit `http_proxy`/`https_proxy` is ignored while bastion is enabled.
 
 ## Tunnel lifecycle
