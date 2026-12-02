@@ -90,6 +90,7 @@ fn live_workflow() {
     let home = dir.path().join("home");
     std::fs::create_dir_all(&home).unwrap();
     std::env::set_var("HOME", &home);
+    std::env::set_current_dir(&home).unwrap();
     let suffix = format!(
         "{}-{}",
         std::process::id(),

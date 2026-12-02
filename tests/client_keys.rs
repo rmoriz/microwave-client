@@ -15,9 +15,11 @@ fn setup(dir: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
 }
 
 fn mwk(server: &MockServer, home: &Path, key: &Path) -> Command {
+    std::fs::create_dir_all(home).unwrap();
     let mut command = Command::cargo_bin("mwk").unwrap();
     command
         .env("HOME", home)
+        .current_dir(home)
         .env_remove("CHEF_PROFILE")
         .env_remove("CHEF_CREDENTIALS_FILE")
         .env_remove("KNIFE_HOME")

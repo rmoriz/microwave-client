@@ -4,9 +4,11 @@ use assert_cmd::Command;
 use predicates::prelude::*;
 
 fn mwk(home: &Path) -> Command {
+    std::fs::create_dir_all(home).unwrap();
     let mut command = Command::cargo_bin("mwk").unwrap();
     command
         .env("HOME", home)
+        .current_dir(home)
         .env_remove("CHEF_PROFILE")
         .env_remove("CHEF_CREDENTIALS_FILE")
         .env_remove("KNIFE_HOME");
