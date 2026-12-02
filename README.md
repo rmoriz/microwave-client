@@ -17,6 +17,7 @@ yet. See [Known gaps](#known-gaps).
 
 - Design: `docs/superpowers/specs/2026-12-01-mwk-design.md`
 - Plan: `docs/superpowers/plans/2026-12-01-mwk-v1.md`
+- Bastion design: `docs/superpowers/specs/2026-12-02-mwk-bastion-design.md`
 
 ## Install
 
