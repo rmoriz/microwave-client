@@ -17,13 +17,15 @@ existing Ruby knife.
 | `microwave-client-cookbook` | `metadata.json`, chefignore, manifest, upload/download |
 | `microwave-client-bastion` | SSH ControlMaster tunnel, state, `/_status` probe |
 | `microwave-client-bootstrap` | Cinc bootstrap script rendering and OpenSSH runner |
+| `microwave-client-data-bag` | Chef encrypted data bag detection and v1/v2/v3 crypto |
 | `microwave-client` | CLI, commands, models, editor, render, binary `mwc` |
 
 ## Status
 
 v1 ("workstation minimum") covers configuration, signed requests, object CRUD,
-search, cookbook upload/download, and server certificate handling. Bootstrap
-over SSH is implemented for Linux/Cinc. Local mode, policyfiles, ChefFS tree
+search, cookbook upload/download, server certificate handling, and encrypted
+data bags (v1/v2/v3 read, configured version write, default v3). Bootstrap over
+SSH is implemented for Linux/Cinc. Local mode, policyfiles, ChefFS tree
 commands, Supermarket, Vault, `knife ssh`, and server administration (users,
 groups, organizations, ACLs) are not implemented yet. See
 [Known gaps](#known-gaps).
@@ -146,7 +148,7 @@ credentials profile. A malformed file fails with its path.
 | `role` | `list`, `show`, `create`, `edit`, `from file`, `delete`, `run_list add/remove/set/clear` |
 | `environment` | `list`, `show`, `create`, `edit`, `from file`, `delete` |
 | `client` | `list`, `show`, `create`, `edit`, `delete`, `key list/show/create/delete/edit` |
-| `data bag` | `list`, `show`, `create`, `edit`, `from file`, `delete` |
+| `data bag` | `list`, `show`, `create`, `edit`, `from file`, `delete`; encrypted items with `--secret`/`--secret-file`/`--encrypt` |
 | `cookbook` | `list`, `show`, `upload`, `download`, `delete` |
 | `search` | `search INDEX QUERY` (`-b/--start`, `-R/--rows`, `-r/--run-list`) |
 | `status` | node check-in status (`-r/--run-list`, `--sort-reverse`, `--hide-by-mins`) |
@@ -193,6 +195,35 @@ mwc bootstrap -N web1 -x rmoriz -G chef.moriz.net \
 - Install settings come from `knife[:bootstrap_url]`,
   `knife[:bootstrap_version]`, `knife[:bootstrap_preinstall_command]`, and
   `knife[:bootstrap_install_command]` when the matching flags are absent.
+
+## Encrypted data bags
+
+`mwc data bag` reads Chef encrypted items in format v1, v2 and v3 and writes
+the configured version (default 3):
+
+```sh
+mwc data bag show secrets passwords --secret-file ~/.chef/encrypted_data_bag_secret
+mwc data bag edit secrets passwords --secret-file ~/.chef/encrypted_data_bag_secret
+mwc data bag create secrets passwords --secret-file ~/.chef/encrypted_data_bag_secret
+mwc data bag from file secrets data_bags/secrets/passwords.json --encrypt
+```
+
+- `--secret` is a literal passphrase; `--secret-file` reads a file. Both
+  together are an error. `--secret` is visible in the process list; prefer
+  `--secret-file`.
+- Config fallbacks are `knife[:secret]` / `knife[:secret_file]` (or top-level
+  `secret` / `secret_file`). A config secret is used for decryption directly;
+  encrypting with a config secret requires `--encrypt` (CLI secrets imply it).
+- `data_bag_encrypt_version` is `1`, `2` or `3` (default `3`). `edit` always
+  writes the configured version, so a v2 item becomes v3 unless you set `2`.
+- `show` without a secret prints the raw encrypted item and warns on stderr.
+- `edit` of an encrypted item requires the secret; it decrypts for the editor
+  and re-encrypts the result.
+- `from file` never downgrades: if the server item is encrypted and the file is
+  plaintext, it encrypts before writing and fails without a secret. A fully
+  encrypted file is uploaded unchanged; a mixed item is rejected.
+- Format v0 (the legacy YAML envelope) is not detected and not written; migrate
+  it once with Chef.
 
 ## Cookbooks require metadata.json
 
@@ -287,7 +318,8 @@ Requests use `X-Ops-Sign` protocol 1.3 only: SHA-256 with PKCS#1 v1.5
 - Config files outside the documented Ruby subset fail hard.
 - Signing is 1.3-only.
 - No `knife ssh`, local mode/`serve`, ChefFS (`upload`, `download`, `diff`,
-  `list`, `show`), policyfiles, Supermarket, Vault, or encrypted data bags.
+  `list`, `show`), policyfiles, Supermarket, or Vault.
+- Encrypted data bags support v1/v2/v3; v0 (YAML) is not detected or written.
 - Bootstrap is Linux/Cinc only: no Windows/WinRM, no Chef Infra Client, no
   license activation, no password SSH, and no sudo password.
 - No users, groups, organizations, ACLs, or user keys.
