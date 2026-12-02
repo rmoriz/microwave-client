@@ -600,10 +600,12 @@ mod tests {
     use microwave_client_config::{Config, SslVerifyMode};
 
     fn session() -> Session {
-        let mut config = Config::default();
-        config.node_name = Some("admin".into());
-        config.chef_server_url = Some("https://chef.example/organizations/acme".into());
-        config.ssl_verify_mode = SslVerifyMode::VerifyPeer;
+        let config = Config {
+            node_name: Some("admin".into()),
+            chef_server_url: Some("https://chef.example/organizations/acme".into()),
+            ssl_verify_mode: SslVerifyMode::VerifyPeer,
+            ..Config::default()
+        };
         Session::new(
             config,
             Ui {
