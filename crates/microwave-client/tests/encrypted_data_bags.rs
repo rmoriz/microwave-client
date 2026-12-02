@@ -52,6 +52,12 @@ fn v2_item() -> Value {
     serde_json::from_str(V2_ITEM).unwrap()
 }
 
+fn write_json(dir: &Path, name: &str, value: &Value) -> PathBuf {
+    let path = dir.join(name);
+    std::fs::write(&path, serde_json::to_vec_pretty(value).unwrap()).unwrap();
+    path
+}
+
 fn editor_script(dir: &Path, name: &str, body: &str) -> PathBuf {
     let path = dir.join(name);
     std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
@@ -305,6 +311,155 @@ async fn edit_respects_data_bag_encrypt_version_two() {
     assert_eq!(body["string"]["version"], json!(2));
     assert_eq!(body["string"]["cipher"], json!("aes-256-cbc"));
     assert!(body["string"].get("hmac").is_some());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn from_file_never_downgrades_an_encrypted_item() {
+    let server = MockServer::start().await;
+    encrypted_item_mock(&server).await;
+    Mock::given(method("PUT"))
+        .and(path("/organizations/e2e/data/secrets/passwords"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .mount(&server)
+        .await;
+    let dir = tempfile::tempdir().unwrap();
+    let (home, key) = setup(dir.path());
+    let file = write_json(
+        dir.path(),
+        "passwords.json",
+        &json!({"id": "passwords", "string": "new plaintext"}),
+    );
+
+    mwc(&server, &home, &key)
+        .args([
+            "data",
+            "bag",
+            "from",
+            "file",
+            "secrets",
+            file.to_str().unwrap(),
+            "--secret-file",
+            fixture("secret-short.txt").to_str().unwrap(),
+        ])
+        .assert()
+        .code(0)
+        .stdout(predicate::str::contains("Updated data_bag_item[passwords]"));
+
+    let requests = server.received_requests().await.unwrap();
+    let put = requests
+        .iter()
+        .find(|request| request.method.as_str() == "PUT")
+        .unwrap();
+    let body: Value = serde_json::from_slice(&put.body).unwrap();
+    assert_eq!(body["string"]["version"], json!(3));
+    assert!(!body.to_string().contains("new plaintext"), "{body}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn from_file_without_a_secret_refuses_to_overwrite_encrypted_data() {
+    let server = MockServer::start().await;
+    encrypted_item_mock(&server).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (home, key) = setup(dir.path());
+    let file = write_json(
+        dir.path(),
+        "passwords.json",
+        &json!({"id": "passwords", "string": "new plaintext"}),
+    );
+
+    mwc(&server, &home, &key)
+        .args([
+            "data",
+            "bag",
+            "from",
+            "file",
+            "secrets",
+            file.to_str().unwrap(),
+        ])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("secret"));
+
+    let requests = server.received_requests().await.unwrap();
+    assert!(requests
+        .iter()
+        .all(|request| request.method.as_str() != "PUT"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn from_file_uploads_a_fully_encrypted_file_unchanged() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/organizations/e2e/data/secrets/sample"))
+        .respond_with(ResponseTemplate::new(404))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/organizations/e2e/data/secrets"))
+        .respond_with(ResponseTemplate::new(201).set_body_json(json!({})))
+        .mount(&server)
+        .await;
+    let dir = tempfile::tempdir().unwrap();
+    let (home, key) = setup(dir.path());
+    let file = fixture("v2.json");
+
+    mwc(&server, &home, &key)
+        .args([
+            "data",
+            "bag",
+            "from",
+            "file",
+            "secrets",
+            file.to_str().unwrap(),
+        ])
+        .assert()
+        .code(0)
+        .stdout(predicate::str::contains("Created data_bag_item[sample]"));
+
+    let requests = server.received_requests().await.unwrap();
+    let post = requests
+        .iter()
+        .find(|request| request.method.as_str() == "POST")
+        .unwrap();
+    let body: Value = serde_json::from_slice(&post.body).unwrap();
+    assert_eq!(body, v2_item());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn from_file_rejects_a_mixed_item_before_the_api_write() {
+    let server = MockServer::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (home, key) = setup(dir.path());
+    let v3: Value = serde_json::from_str(
+        &std::fs::read_to_string(fixture("v3.json")).unwrap(),
+    )
+    .unwrap();
+    let file = write_json(
+        dir.path(),
+        "mixed.json",
+        &json!({
+            "id": "mixed",
+            "plain": "value",
+            "encrypted": v3["string"]
+        }),
+    );
+
+    mwc(&server, &home, &key)
+        .args([
+            "data",
+            "bag",
+            "from",
+            "file",
+            "secrets",
+            file.to_str().unwrap(),
+        ])
+        .assert()
+        .code(1);
+
+    let requests = server.received_requests().await.unwrap();
+    assert!(requests.iter().all(|request| {
+        request.method.as_str() != "POST" && request.method.as_str() != "PUT"
+    }));
 }
 
 #[tokio::test(flavor = "multi_thread")]

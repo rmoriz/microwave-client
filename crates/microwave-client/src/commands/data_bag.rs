@@ -188,6 +188,9 @@ pub enum FromCommand {
 pub struct FromFileArgs {
     pub bag: String,
     pub path: PathBuf,
+
+    #[command(flatten)]
+    pub secret: SecretArgs,
 }
 
 #[derive(Debug, Subcommand)]
@@ -419,9 +422,15 @@ async fn delete(session: &Session, bag: &str, item: Option<&str>) -> Result<(), 
 
 async fn from_file(session: &Session, args: FromFileArgs) -> Result<(), CliError> {
     let files = collect_files(&args.path)?;
+    let api = session.api().await?;
+    let source = resolve_source(&session.config, &args.secret)?;
+    let encryption_requested = args.secret.encrypt || source.is_cli();
+    let version = encrypt_version(&session.config)?;
+    let mut loaded_secret: Option<Secret> = None;
+
     for file in files {
         let mut value = object_file::load(&file)?;
-        let id = file
+        let fallback_id = file
             .file_stem()
             .and_then(|stem| stem.to_str())
             .ok_or_else(|| {
@@ -431,14 +440,70 @@ async fn from_file(session: &Session, args: FromFileArgs) -> Result<(), CliError
                 ))
             })?
             .to_string();
-        if let Some(object) = value.as_object_mut() {
+        {
+            let Some(object) = value.as_object_mut() else {
+                return Err(CliError::Message(format!(
+                    "data bag item {} must be a JSON object",
+                    file.display()
+                )));
+            };
             if object.get("id").and_then(Value::as_str).is_none() {
-                object.insert("id".to_string(), Value::String(id.clone()));
+                object.insert("id".to_string(), Value::String(fallback_id.clone()));
             }
         }
+        let id = value
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or(&fallback_id)
+            .to_string();
+        let object = value
+            .as_object()
+            .expect("validated as an object above");
+        let file_state = item_state(object);
+        if file_state == ItemState::Mixed {
+            return Err(CliError::Message(format!(
+                "data bag item {} mixes encrypted and plaintext values",
+                file.display()
+            )));
+        }
+
         let collection = object_path(&["data", &args.bag]);
-        let object = object_path(&["data", &args.bag, &id]);
-        let outcome = object_file::save(session.api().await?, &collection, &object, &value).await?;
+        let item_path = object_path(&["data", &args.bag, &id]);
+        let existing = object_file::get_existing(api, &item_path).await?;
+        let existing_state = existing
+            .as_ref()
+            .and_then(Value::as_object)
+            .map(item_state)
+            .unwrap_or(ItemState::Plain);
+        if existing_state == ItemState::Mixed {
+            return Err(CliError::Message(format!(
+                "the existing data bag item {id} mixes encrypted and plaintext values"
+            )));
+        }
+        let existing_encrypted = existing_state == ItemState::Encrypted;
+        let needs_encryption = (existing_encrypted && file_state != ItemState::Encrypted)
+            || (file_state == ItemState::Plain && encryption_requested);
+        let saved = if needs_encryption {
+            if loaded_secret.is_none() {
+                loaded_secret = Some(source.load()?.ok_or_else(|| {
+                    CliError::Message(
+                        "No secret or secret_file specified in config, unable to encrypt item."
+                            .to_string(),
+                    )
+                })?);
+            }
+            Value::Object(encrypt_item(
+                object,
+                loaded_secret.as_ref().unwrap(),
+                version,
+            )?)
+        } else {
+            value.clone()
+        };
+
+        let outcome =
+            object_file::save_existing(api, &collection, &item_path, &saved, existing.is_some())
+                .await?;
         match outcome {
             object_file::SaveOutcome::Created(_) => {
                 println!("Created data_bag_item[{id}]")

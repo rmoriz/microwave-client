@@ -13,6 +13,37 @@ pub enum SaveOutcome {
     Updated(serde_json::Value),
 }
 
+/// Fetch an existing object, treating 404 as absent.
+pub async fn get_existing(
+    api: &ApiClient,
+    object_path: &str,
+) -> Result<Option<Value>, CliError> {
+    match api.get_json(object_path).await {
+        Ok(value) => Ok(Some(value)),
+        Err(ApiError::Server { status: 404, .. }) => Ok(None),
+        Err(error) => Err(CliError::Api(error)),
+    }
+}
+
+/// Create or update an object when the caller already knows whether it exists.
+pub async fn save_existing(
+    api: &ApiClient,
+    collection: &str,
+    object_path: &str,
+    value: &Value,
+    exists: bool,
+) -> Result<SaveOutcome, CliError> {
+    if exists {
+        Ok(SaveOutcome::Updated(
+            api.put_json(object_path, value).await?,
+        ))
+    } else {
+        Ok(SaveOutcome::Created(
+            api.post_json(collection, value).await?,
+        ))
+    }
+}
+
 /// Create or update an object: PUT when it exists, POST when it does not.
 pub async fn save(
     api: &ApiClient,
@@ -20,15 +51,8 @@ pub async fn save(
     object_path: &str,
     value: &Value,
 ) -> Result<SaveOutcome, CliError> {
-    match api.get_json(object_path).await {
-        Ok(_) => Ok(SaveOutcome::Updated(
-            api.put_json(object_path, value).await?,
-        )),
-        Err(ApiError::Server { status: 404, .. }) => Ok(SaveOutcome::Created(
-            api.post_json(collection, value).await?,
-        )),
-        Err(error) => Err(CliError::Api(error)),
-    }
+    let exists = get_existing(api, object_path).await?.is_some();
+    save_existing(api, collection, object_path, value, exists).await
 }
 
 /// Load a JSON object file. Ruby DSL files are rejected with exit 30.
