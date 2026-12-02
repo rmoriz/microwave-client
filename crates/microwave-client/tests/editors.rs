@@ -28,9 +28,9 @@ fn editor_script(dir: &Path, name: &str, body: &str) -> std::path::PathBuf {
     path
 }
 
-fn mwk(server: &MockServer, home: &Path, key: &Path) -> Command {
+fn mwc(server: &MockServer, home: &Path, key: &Path) -> Command {
     std::fs::create_dir_all(home).unwrap();
-    let mut command = Command::cargo_bin("mwk").unwrap();
+    let mut command = Command::cargo_bin("mwc").unwrap();
     command
         .env("HOME", home)
         .current_dir(home)
@@ -79,7 +79,7 @@ async fn changed_json_is_put_and_reports_saved() {
         "printf '{\"name\":\"web\",\"description\":\"changed\",\"run_list\":[]}' > \"$1\"",
     );
 
-    mwk(&server, &home, &key)
+    mwc(&server, &home, &key)
         .env("EDITOR", &editor)
         .args(["role", "edit", "web"])
         .assert()
@@ -96,7 +96,7 @@ async fn unchanged_json_is_not_put() {
     let (home, key) = setup(dir.path());
     let editor = editor_script(dir.path(), "unchanged.sh", "exit 0");
 
-    mwk(&server, &home, &key)
+    mwc(&server, &home, &key)
         .env("EDITOR", &editor)
         .args(["role", "edit", "web"])
         .assert()
@@ -124,7 +124,7 @@ async fn invalid_json_exits_1_and_does_not_put() {
     let (home, key) = setup(dir.path());
     let editor = editor_script(dir.path(), "invalid.sh", "printf '{' > \"$1\"");
 
-    mwk(&server, &home, &key)
+    mwc(&server, &home, &key)
         .env("EDITOR", &editor)
         .args(["role", "edit", "web"])
         .assert()
@@ -156,13 +156,13 @@ async fn node_edit_disable_editing_aborts_but_role_edit_continues() {
     let dir = tempfile::tempdir().unwrap();
     let (home, key) = setup(dir.path());
 
-    mwk(&server, &home, &key)
+    mwc(&server, &home, &key)
         .args(["node", "edit", "web", "-d"])
         .assert()
         .code(1)
         .stderr(predicate::str::contains("nothing to edit"));
 
-    mwk(&server, &home, &key)
+    mwc(&server, &home, &key)
         .args(["role", "edit", "web", "-d"])
         .assert()
         .code(0)
@@ -177,7 +177,7 @@ async fn missing_editor_is_an_error() {
     let dir = tempfile::tempdir().unwrap();
     let (home, key) = setup(dir.path());
 
-    mwk(&server, &home, &key)
+    mwc(&server, &home, &key)
         .env_remove("EDITOR")
         .args(["role", "edit", "web"])
         .assert()
@@ -207,7 +207,7 @@ async fn role_create_uses_the_editor_and_posts() {
         "printf '{\"name\":\"web\",\"description\":\"created\",\"run_list\":[\"recipe[a]\"]}' > \"$1\"",
     );
 
-    mwk(&server, &home, &key)
+    mwc(&server, &home, &key)
         .env("EDITOR", &editor)
         .args(["role", "create", "web", "--description", "created"])
         .assert()
@@ -240,7 +240,7 @@ async fn knife_rb_editor_is_used_when_editor_is_unset() {
     )
     .unwrap();
 
-    mwk(&server, &home, &key)
+    mwc(&server, &home, &key)
         .env_remove("EDITOR")
         .args(["-c", config.to_str().unwrap(), "role", "edit", "web"])
         .assert()

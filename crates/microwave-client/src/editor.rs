@@ -54,7 +54,7 @@ pub fn edit(value: &Value, options: &EditOptions) -> Result<EditOutcome, EditorE
         .ok_or(EditorError::NoEditor)?;
 
     let mut file = tempfile::Builder::new()
-        .prefix("mwk-edit-")
+        .prefix("mwc-edit-")
         .suffix(".json")
         .tempfile()
         .map_err(|error| EditorError::Io(error.to_string()))?;

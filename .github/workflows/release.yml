@@ -46,8 +46,8 @@ jobs:
         shell: bash
         run: |
           tag="${GITHUB_REF_NAME}"
-          tar -czf "mwk-${tag}-${{ matrix.target }}.tar.gz" \
-            -C "target/${{ matrix.target }}/release" mwk
+          tar -czf "mwc-${tag}-${{ matrix.target }}.tar.gz" \
+            -C "target/${{ matrix.target }}/release" mwc
       - uses: softprops/action-gh-release@v2
         with:
-          files: mwk-*.tar.gz
+          files: mwc-*.tar.gz

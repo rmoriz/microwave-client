@@ -43,7 +43,7 @@ lit_double "double"
 lit_percent_q %q{percent q}
 lit_percent_q_upper %Q(percent Q)
 lit_words %w[one two]
-from_env ENV["MWK_TEST_ENV"]
+from_env ENV["MWC_TEST_ENV"]
 joined File.join("a", "b")
 expanded File.expand_path("x", "/base")
 dirname File.dirname("/tmp/knife.rb")
@@ -52,7 +52,7 @@ boolean true
 nothing nil
 hash { "a" => 1, b: "two" }
 "#;
-    std::env::set_var("MWK_TEST_ENV", "env-value");
+    std::env::set_var("MWC_TEST_ENV", "env-value");
     let map = eval_str(source, Path::new("/tmp/knife.rb")).unwrap();
 
     assert_eq!(map["lit_single"], "single");

@@ -18,7 +18,7 @@ fn setup(dir: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
 
 fn command(server: &MockServer, home: &Path, key: &Path) -> Command {
     std::fs::create_dir_all(home).unwrap();
-    let mut command = Command::cargo_bin("mwk").unwrap();
+    let mut command = Command::cargo_bin("mwc").unwrap();
     command
         .env("HOME", home)
         .current_dir(home)

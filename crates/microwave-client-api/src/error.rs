@@ -9,7 +9,7 @@ pub enum ApiError {
     #[error("request to {url} failed: {source}")]
     Transport { url: String, source: reqwest::Error },
     #[error(
-        "request to {url} failed: {source}\nIs the bastion tunnel running? Start it with `mwk bastion start`."
+        "request to {url} failed: {source}\nIs the bastion tunnel running? Start it with `mwc bastion start`."
     )]
     TransportBastion { url: String, source: reqwest::Error },
     #[error("HTTP {status}: {message}")]

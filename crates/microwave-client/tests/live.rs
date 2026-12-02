@@ -31,16 +31,16 @@ impl Drop for Cleanup {
 }
 
 fn run(args: &[String]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_mwk"))
+    Command::new(env!("CARGO_BIN_EXE_mwc"))
         .env_remove("KNIFE_HOME")
         .env_remove("CHEF_PROFILE")
         .env_remove("CHEF_CREDENTIALS_FILE")
         .args(args)
         .output()
-        .expect("could not run mwk")
+        .expect("could not run mwc")
 }
 
-fn mwk(args: &[&str]) -> Output {
+fn mwc(args: &[&str]) -> Output {
     let mut full = Vec::new();
     if let (Ok(url), Ok(client), Ok(key)) = (
         std::env::var("MW_KNIFE_IT_URL"),
@@ -102,7 +102,7 @@ fn live_workflow() {
     let mut cleanup = Cleanup::new();
 
     // Node lifecycle.
-    let node = format!("mwk-it-node-{suffix}");
+    let node = format!("mwc-it-node-{suffix}");
     let node_file = write_json(
         dir.path(),
         "node.json",
@@ -115,19 +115,19 @@ fn live_workflow() {
         node.clone(),
     ]);
     expect_success(
-        mwk(&["node", "from", "file", node_file.to_str().unwrap()]),
+        mwc(&["node", "from", "file", node_file.to_str().unwrap()]),
         "node from file",
     );
     expect_success(
-        mwk(&["node", "run_list", "add", &node, "role[missing]"]),
+        mwc(&["node", "run_list", "add", &node, "role[missing]"]),
         "node run_list add",
     );
-    expect_success(mwk(&["tag", "create", &node, "live"]), "tag create");
-    let tags = expect_success(mwk(&["tag", "list", &node]), "tag list");
+    expect_success(mwc(&["tag", "create", &node, "live"]), "tag create");
+    let tags = expect_success(mwc(&["tag", "list", &node]), "tag list");
     assert!(tags.contains("live"));
 
     // Role lifecycle.
-    let role = format!("mwk_it_role_{suffix}");
+    let role = format!("mwc_it_role_{suffix}");
     let role_file = write_json(
         dir.path(),
         "role.json",
@@ -140,12 +140,12 @@ fn live_workflow() {
         role.clone(),
     ]);
     expect_success(
-        mwk(&["role", "from", "file", role_file.to_str().unwrap()]),
+        mwc(&["role", "from", "file", role_file.to_str().unwrap()]),
         "role from file",
     );
 
     // Environment lifecycle.
-    let environment = format!("mwk_it_env_{suffix}");
+    let environment = format!("mwc_it_env_{suffix}");
     let environment_file = write_json(
         dir.path(),
         "environment.json",
@@ -163,7 +163,7 @@ fn live_workflow() {
         environment.clone(),
     ]);
     expect_success(
-        mwk(&[
+        mwc(&[
             "environment",
             "from",
             "file",
@@ -173,8 +173,8 @@ fn live_workflow() {
     );
 
     // Data bag lifecycle.
-    let bag = format!("mwk_it_bag_{suffix}");
-    expect_success(mwk(&["data", "bag", "create", &bag]), "data bag create");
+    let bag = format!("mwc_it_bag_{suffix}");
+    expect_success(mwc(&["data", "bag", "create", &bag]), "data bag create");
     let item_file = write_json(
         dir.path(),
         "item.json",
@@ -188,7 +188,7 @@ fn live_workflow() {
         bag.clone(),
     ]);
     expect_success(
-        mwk(&[
+        mwc(&[
             "data",
             "bag",
             "from",
@@ -200,7 +200,7 @@ fn live_workflow() {
     );
 
     // Client lifecycle.
-    let client = format!("mwk-it-client-{suffix}");
+    let client = format!("mwc-it-client-{suffix}");
     let client_key = dir.path().join("client.pem");
     cleanup.add(vec![
         "-y".into(),
@@ -209,7 +209,7 @@ fn live_workflow() {
         client.clone(),
     ]);
     expect_success(
-        mwk(&[
+        mwc(&[
             "client",
             "create",
             &client,
@@ -223,7 +223,7 @@ fn live_workflow() {
     // Cookbook upload, show, download, delete.
     let cookbook_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/cookbook");
     expect_success(
-        mwk(&[
+        mwc(&[
             "cookbook",
             "upload",
             "live_fixture",
@@ -241,7 +241,7 @@ fn live_workflow() {
     ]);
     let download = dir.path().join("download");
     expect_success(
-        mwk(&[
+        mwc(&[
             "cookbook",
             "download",
             "live_fixture",
@@ -259,7 +259,7 @@ fn live_workflow() {
 
     // Search and raw.
     let search = expect_success(
-        mwk(&["search", "node", &format!("name:{node}"), "-i"]),
+        mwc(&["search", "node", &format!("name:{node}"), "-i"]),
         "search",
     );
     assert!(search.contains(&node));

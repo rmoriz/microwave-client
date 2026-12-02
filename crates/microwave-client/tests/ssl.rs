@@ -62,9 +62,9 @@ fn write_config(dir: &Path, server: &TlsServer, trusted: &Path) -> std::path::Pa
     config
 }
 
-fn mwk(home: &Path) -> Command {
+fn mwc(home: &Path) -> Command {
     std::fs::create_dir_all(home).unwrap();
-    let mut command = Command::cargo_bin("mwk").unwrap();
+    let mut command = Command::cargo_bin("mwc").unwrap();
     command
         .env("HOME", home)
         .current_dir(home)
@@ -85,7 +85,7 @@ async fn check_accepts_a_trusted_self_signed_certificate() {
     std::fs::write(trusted.join("server.pem"), &server.certificate).unwrap();
     let config = write_config(dir.path(), &server, &trusted);
 
-    mwk(&home)
+    mwc(&home)
         .args(["-c", config.to_str().unwrap(), "ssl", "check"])
         .assert()
         .code(0)
@@ -106,7 +106,7 @@ async fn check_fails_for_an_untrusted_chain() {
     std::fs::create_dir_all(&trusted).unwrap();
     let config = write_config(dir.path(), &server, &trusted);
 
-    mwk(&home)
+    mwc(&home)
         .args(["-c", config.to_str().unwrap(), "ssl", "check"])
         .assert()
         .code(1)
@@ -124,7 +124,7 @@ async fn fetch_writes_the_certificate_pem_into_the_trusted_directory() {
     let config = write_config(dir.path(), &server, &trusted);
 
     // Fetch works even though the certificate is not trusted yet.
-    mwk(&home)
+    mwc(&home)
         .args(["-c", config.to_str().unwrap(), "ssl", "fetch"])
         .assert()
         .code(0)
@@ -136,7 +136,7 @@ async fn fetch_writes_the_certificate_pem_into_the_trusted_directory() {
     assert!(contents.contains("-----END CERTIFICATE-----"));
 
     // After fetching it, the same certificate verifies.
-    mwk(&home)
+    mwc(&home)
         .args(["-c", config.to_str().unwrap(), "ssl", "check"])
         .assert()
         .code(0)

@@ -1,6 +1,6 @@
 //! A strict evaluator for the documented subset of `knife.rb`.
 //!
-//! Upstream evaluates the file with Ruby (`instance_eval`). mwk supports only
+//! Upstream evaluates the file with Ruby (`instance_eval`). mwc supports only
 //! assignment-style configuration, string interpolation of local variables,
 //! `ENV[...]`, `File.dirname/join/expand_path`, and literal arrays/hashes.
 //! Anything else is an error naming the file and line.
@@ -628,7 +628,7 @@ impl Parser {
         };
 
         // The Ruby knife-bastion plugin is activated with a require in
-        // knife.rb. mwk has the functionality built in, so this specific
+        // knife.rb. mwc has the functionality built in, so this specific
         // require is a no-op; every other require stays an error.
         if name == "require" {
             if let Token::Str { quote, raw } = self.peek().clone() {

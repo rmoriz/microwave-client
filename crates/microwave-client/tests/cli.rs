@@ -1,13 +1,13 @@
 use assert_cmd::Command;
 use predicates::prelude::*;
 
-fn mwk() -> Command {
-    Command::cargo_bin("mwk").unwrap()
+fn mwc() -> Command {
+    Command::cargo_bin("mwc").unwrap()
 }
 
 #[test]
 fn no_arguments_is_an_error_exit_1() {
-    mwk()
+    mwc()
         .assert()
         .code(1)
         .stderr(predicate::str::contains("You need to pass a sub-command"));
@@ -15,7 +15,7 @@ fn no_arguments_is_an_error_exit_1() {
 
 #[test]
 fn unknown_subcommand_exits_1() {
-    mwk()
+    mwc()
         .arg("does-not-exist")
         .assert()
         .code(1)
@@ -24,13 +24,13 @@ fn unknown_subcommand_exits_1() {
 
 #[test]
 fn help_and_version_exit_0() {
-    mwk().arg("--help").assert().code(0);
-    mwk()
+    mwc().arg("--help").assert().code(0);
+    mwc()
         .arg("--version")
         .assert()
         .code(0)
-        .stdout(predicate::str::contains("mwk 0.1.0"));
-    mwk()
+        .stdout(predicate::str::contains("mwc 0.1.0"));
+    mwc()
         .arg("version")
         .assert()
         .code(0)
@@ -39,5 +39,5 @@ fn help_and_version_exit_0() {
 
 #[test]
 fn invalid_format_exits_1_not_2() {
-    mwk().args(["--format", "xml", "version"]).assert().code(1);
+    mwc().args(["--format", "xml", "version"]).assert().code(1);
 }

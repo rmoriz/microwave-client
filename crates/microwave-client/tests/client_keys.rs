@@ -17,9 +17,9 @@ fn setup(dir: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
     (dir.join("home"), key)
 }
 
-fn mwk(server: &MockServer, home: &Path, key: &Path) -> Command {
+fn mwc(server: &MockServer, home: &Path, key: &Path) -> Command {
     std::fs::create_dir_all(home).unwrap();
-    let mut command = Command::cargo_bin("mwk").unwrap();
+    let mut command = Command::cargo_bin("mwc").unwrap();
     command
         .env("HOME", home)
         .current_dir(home)
@@ -57,7 +57,7 @@ async fn client_create_writes_the_server_private_key_with_0600() {
     let (home, key) = setup(dir.path());
     let out = dir.path().join("ci.pem");
 
-    mwk(&server, &home, &key)
+    mwc(&server, &home, &key)
         .args(["client", "create", "ci", "-d", "-f", out.to_str().unwrap()])
         .assert()
         .code(0)
@@ -83,7 +83,7 @@ async fn client_create_public_key_and_prevent_keygen_are_mutually_exclusive() {
     let public = dir.path().join("public.pem");
     std::fs::write(&public, "-----BEGIN PUBLIC KEY-----\n").unwrap();
 
-    mwk(&server, &home, &key)
+    mwc(&server, &home, &key)
         .args([
             "client",
             "create",
@@ -114,7 +114,7 @@ async fn key_list_and_create_require_name_or_public_key() {
     let dir = tempfile::tempdir().unwrap();
     let (home, key) = setup(dir.path());
 
-    mwk(&server, &home, &key)
+    mwc(&server, &home, &key)
         .args(["client", "key", "list", "ci"])
         .assert()
         .code(0)
@@ -122,7 +122,7 @@ async fn key_list_and_create_require_name_or_public_key() {
             "k1: http://chef/clients/ci/keys/k1",
         ));
 
-    mwk(&server, &home, &key)
+    mwc(&server, &home, &key)
         .args(["client", "key", "create", "ci"])
         .assert()
         .code(1)
@@ -157,7 +157,7 @@ async fn key_create_posts_public_key_or_asks_for_generated_material() {
     std::fs::write(&public, KEY_PEM).unwrap();
     let out = dir.path().join("k2.pem");
 
-    mwk(&server, &home, &key)
+    mwc(&server, &home, &key)
         .args([
             "client",
             "key",
@@ -172,7 +172,7 @@ async fn key_create_posts_public_key_or_asks_for_generated_material() {
         .code(0)
         .stdout(predicate::str::contains("Created key: k1"));
 
-    mwk(&server, &home, &key)
+    mwc(&server, &home, &key)
         .args([
             "client",
             "key",
@@ -231,12 +231,12 @@ async fn key_delete_and_edit() {
         std::fs::set_permissions(&editor, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
 
-    mwk(&server, &home, &key)
+    mwc(&server, &home, &key)
         .args(["-y", "client", "key", "delete", "ci", "k1"])
         .assert()
         .code(0);
 
-    mwk(&server, &home, &key)
+    mwc(&server, &home, &key)
         .env("EDITOR", &editor)
         .args(["client", "key", "edit", "ci", "k2"])
         .assert()

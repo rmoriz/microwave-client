@@ -1,4 +1,4 @@
-//! `mwk ssl check|fetch` — inspect the server certificate.
+//! `mwc ssl check|fetch` — inspect the server certificate.
 
 use std::path::PathBuf;
 use std::sync::Arc;

@@ -1,4 +1,4 @@
-//! `mwk config …`
+//! `mwc config …`
 
 use clap::{Args, Subcommand};
 use serde_json::{Map, Value};

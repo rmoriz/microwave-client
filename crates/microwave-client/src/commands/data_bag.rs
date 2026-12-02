@@ -1,4 +1,4 @@
-//! `mwk data bag …`
+//! `mwc data bag …`
 
 use std::path::{Path, PathBuf};
 

@@ -4,11 +4,11 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "mwk — a Rust knife client for the Chef Infra Server API"
+description = "mwc — a Rust knife client for the Chef Infra Server API"
 repository = "https://github.com/rmoriz/microwave-development"
 
 [[bin]]
-name = "mwk"
+name = "mwc"
 path = "src/main.rs"
 
 [dependencies]

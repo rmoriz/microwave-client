@@ -1,10 +1,10 @@
-# mwk
+# mwc
 
-`mwk` is a Rust implementation of the `knife` command-line client for the Chef
+`mwc` is a Rust implementation of the `knife` command-line client for the Chef
 Infra Server API. It is built for the microwave stack and works against any
 conforming Chef Infra Server.
 
-The tool is named `mwk` only; it installs no `knife` alias and never shadows an
+The tool is named `mwc` only; it installs no `knife` alias and never shadows an
 existing Ruby knife.
 
 ## Workspace
@@ -16,7 +16,7 @@ existing Ruby knife.
 | `microwave-client-api` | Signed HTTP client, URL encoding, API errors |
 | `microwave-client-cookbook` | `metadata.json`, chefignore, manifest, upload/download |
 | `microwave-client-bastion` | SSH ControlMaster tunnel, state, `/_status` probe |
-| `microwave-client` | CLI, commands, models, editor, render, binary `mwk` |
+| `microwave-client` | CLI, commands, models, editor, render, binary `mwc` |
 
 ## Status
 
@@ -26,16 +26,16 @@ SSH, local mode, policyfiles, ChefFS tree commands, Supermarket, Vault, and
 server administration (users, groups, organizations, ACLs) are not implemented
 yet. See [Known gaps](#known-gaps).
 
-- Design: `docs/superpowers/specs/2026-12-01-mwk-design.md`
-- Plan: `docs/superpowers/plans/2026-12-01-mwk-v1.md`
-- Bastion design: `docs/superpowers/specs/2026-12-02-mwk-bastion-design.md`
+- Design: `docs/superpowers/specs/2026-12-01-mwc-design.md`
+- Plan: `docs/superpowers/plans/2026-12-01-mwc-v1.md`
+- Bastion design: `docs/superpowers/specs/2026-12-02-mwc-bastion-design.md`
 
 ## Install
 
 ```sh
 cargo install --path crates/microwave-client
 # or
-cargo build --release -p microwave-client   # target/release/mwk
+cargo build --release -p microwave-client   # target/release/mwc
 ```
 
 Targets: Linux (x86_64, aarch64) and macOS (aarch64). Windows is out of scope
@@ -45,11 +45,11 @@ C compiler/assembler (no cmake or aws-lc).
 ## Quick start
 
 ```sh
-mwk configure          # writes ~/.chef/credentials [default]
-mwk node list
-mwk node show web1
-mwk cookbook upload mycookbook
-mwk search node 'role:web'
+mwc configure          # writes ~/.chef/credentials [default]
+mwc node list
+mwc node show web1
+mwc cookbook upload mycookbook
+mwc search node 'role:web'
 ```
 
 `configure` writes a TOML profile, the same format knife 19 uses:
@@ -61,13 +61,13 @@ client_key       = '/home/alice/.chef/alice.pem'
 chef_server_url  = 'https://chef.example/organizations/acme'
 ```
 
-Profiles live in `~/.chef/credentials`; `mwk config use NAME` writes
+Profiles live in `~/.chef/credentials`; `mwc config use NAME` writes
 `~/.chef/context`. `CHEF_PROFILE`, `CHEF_CREDENTIALS_FILE`, and `KNIFE_HOME`
 are honoured like knife.
 
 ## Configuration compatibility
 
-`mwk` resolves configuration like knife 19:
+`mwc` resolves configuration like knife 19:
 
 1. command-line flags (`-c`, `--profile`, `-s`, `-u`, `-k`, `--config-option`)
 2. `~/.chef/credentials` for the active profile
@@ -76,7 +76,7 @@ are honoured like knife.
 4. `config_d_dir` files
 5. defaults: login name, `<name>.pem`/`user.pem` key discovery
 
-`knife.rb` is Ruby. `mwk` evaluates a strict subset and fails with `file:line`
+`knife.rb` is Ruby. `mwc` evaluates a strict subset and fails with `file:line`
 on anything else:
 
 - comments, local assignments, and `key value` calls
@@ -126,7 +126,7 @@ takes `-D/--download-directory` and `-N/--latest`; `-d` is always
 
 ## Cookbooks require metadata.json
 
-`mwk` never evaluates `metadata.rb`. A cookbook must ship `metadata.json`
+`mwc` never evaluates `metadata.rb`. A cookbook must ship `metadata.json`
 (with `name` and `version`); `knife cookbook metadata` or the chef gem can
 generate it once, and it belongs in the repository. Uploads honour
 `.chefignore`/`chefignore`, use the sandbox API, verify dependencies, and can
@@ -149,22 +149,22 @@ knife[:bastion_local_port] = 4443   # optional
 knife[:bastion_network] = "corp"    # optional, only a token reminder
 ```
 
-`mwk bastion start` opens an OpenSSH ControlMaster SOCKS proxy
+`mwc bastion start` opens an OpenSSH ControlMaster SOCKS proxy
 (`ssh -f -n -M -S ~/.chef/bastion-<port>.sock -D 127.0.0.1:<port> … sleep
 <timeout>`), default 600 s, maximum 3600 s. While `bastion_host` is configured,
 every request (API, sandbox uploads/downs) is routed through
 `socks5h://127.0.0.1:<port>` automatically.
 
 API commands **auto-start** the tunnel when it is not running, so
-`mwk node list` works without a separate `bastion start`. Auto-start uses
+`mwc node list` works without a separate `bastion start`. Auto-start uses
 `knife[:bastion_timeout]` (default 600, maximum 3600). Disable it with
-`knife[:bastion_auto_start] = false` or `MWK_BASTION_AUTO_START=0`; commands
-then fail with a hint until `mwk bastion start` is run. `mwk bastion status` checks the control socket, the SOCKS
-port and an unsigned `GET /_status` through the tunnel. `mwk bastion stop`
+`knife[:bastion_auto_start] = false` or `MWC_BASTION_AUTO_START=0`; commands
+then fail with a hint until `mwc bastion start` is run. `mwc bastion status` checks the control socket, the SOCKS
+port and an unsigned `GET /_status` through the tunnel. `mwc bastion stop`
 exits the master. The state file is `~/.chef/bastion.json` (0600).
 
 Existing `knife-bastion` configs work unchanged, including the
-`require "knife-bastion/activate"` line. `MWK_SSH` overrides the `ssh` binary
+`require "knife-bastion/activate"` line. `MWC_SSH` overrides the `ssh` binary
 (tests, non-standard installs). Explicit
 `http_proxy`/`https_proxy` are ignored while bastion is enabled. No native SSH
 implementation and no Windows support in v1.
@@ -173,7 +173,7 @@ implementation and no Windows support in v1.
 
 Requests use `X-Ops-Sign` protocol 1.3 only: SHA-256 with PKCS#1 v1.5
 (DigestInfo), the standard variant. Knife's default is 1.1 for compatibility;
-1.3 is supported by modern Chef Infra and Cinc servers. `mwk` accepts
+1.3 is supported by modern Chef Infra and Cinc servers. `mwc` accepts
 `authentication_protocol_version` only as `"1.3"`.
 
 ## Behavior notes
@@ -199,7 +199,7 @@ Requests use `X-Ops-Sign` protocol 1.3 only: SHA-256 with PKCS#1 v1.5
 - With `bastion_host` configured, `http_proxy`/`https_proxy` are ignored; the
   bastion SOCKS proxy is the only route.
 - API commands auto-start a missing bastion tunnel (opt out with
-  `knife[:bastion_auto_start] = false` or `MWK_BASTION_AUTO_START=0`).
+  `knife[:bastion_auto_start] = false` or `MWC_BASTION_AUTO_START=0`).
 
 ## Exit codes
 
@@ -218,7 +218,7 @@ Requests use `X-Ops-Sign` protocol 1.3 only: SHA-256 with PKCS#1 v1.5
 - No users, groups, organizations, ACLs, or user keys.
 - Key flags that collide with globals are long-only (see above).
 - The docker-e2e workstation and seed still run Cinc Workstation; switching
-  them to `mwk` is a follow-up milestone.
+  them to `mwc` is a follow-up milestone.
 
 ## Testing
 

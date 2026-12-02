@@ -3,9 +3,9 @@ use std::path::Path;
 use assert_cmd::Command;
 use predicates::prelude::*;
 
-fn mwk(home: &Path) -> Command {
+fn mwc(home: &Path) -> Command {
     std::fs::create_dir_all(home).unwrap();
-    let mut command = Command::cargo_bin("mwk").unwrap();
+    let mut command = Command::cargo_bin("mwc").unwrap();
     command
         .env("HOME", home)
         .current_dir(home)
@@ -21,7 +21,7 @@ fn configure_writes_the_default_credentials_profile() {
     let home = dir.path().join("home");
     std::fs::create_dir_all(&home).unwrap();
 
-    mwk(&home)
+    mwc(&home)
         .arg("configure")
         .write_stdin(
             "https://chef.example/organizations/acme\nalice\n/home/alice/.chef/alice.pem\n",
@@ -45,7 +45,7 @@ fn configure_refuses_to_overwrite_without_confirmation() {
     let path = home.join(".chef/credentials");
     std::fs::write(&path, "[default]\nclient_name = 'old'\n").unwrap();
 
-    mwk(&home)
+    mwc(&home)
         .arg("configure")
         .write_stdin("https://new.example/organizations/acme\nnew\n/new.pem\nn\n")
         .assert()
@@ -68,7 +68,7 @@ fn config_use_writes_context_and_unknown_profile_errors() {
     )
     .unwrap();
 
-    mwk(&home)
+    mwc(&home)
         .args(["config", "use", "work"])
         .assert()
         .code(0)
@@ -78,13 +78,13 @@ fn config_use_writes_context_and_unknown_profile_errors() {
         "work\n"
     );
 
-    mwk(&home)
+    mwc(&home)
         .args(["config", "use", "nope"])
         .assert()
         .code(1)
         .stderr(predicate::str::contains("nope"));
 
-    mwk(&home)
+    mwc(&home)
         .args(["config", "use"])
         .assert()
         .code(0)
@@ -102,7 +102,7 @@ fn config_list_marks_the_active_profile() {
     )
     .unwrap();
 
-    mwk(&home).args(["config", "list"]).assert().code(0).stdout(
+    mwc(&home).args(["config", "list"]).assert().code(0).stdout(
         predicate::str::contains("Profile")
             .and(predicate::str::contains("*default"))
             .and(predicate::str::contains("work")),
@@ -121,7 +121,7 @@ fn config_show_and_get_render_the_effective_config() {
     )
     .unwrap();
 
-    let output = mwk(&home)
+    let output = mwc(&home)
         .args([
             "-c",
             config.to_str().unwrap(),
@@ -141,7 +141,7 @@ fn config_show_and_get_render_the_effective_config() {
         "https://chef.example/organizations/acme"
     );
 
-    mwk(&home)
+    mwc(&home)
         .args([
             "-c",
             config.to_str().unwrap(),
@@ -153,7 +153,7 @@ fn config_show_and_get_render_the_effective_config() {
         .code(0)
         .stdout("chef_server_url: https://chef.example/organizations/acme\n");
 
-    mwk(&home)
+    mwc(&home)
         .args([
             "-c",
             config.to_str().unwrap(),
@@ -166,7 +166,7 @@ fn config_show_and_get_render_the_effective_config() {
         .code(0)
         .stdout("alice\n");
 
-    mwk(&home)
+    mwc(&home)
         .args([
             "-c",
             config.to_str().unwrap(),
@@ -186,7 +186,7 @@ fn configure_defaults_accepts_flags_without_reading_stdin() {
     let home = dir.path().join("home");
     std::fs::create_dir_all(&home).unwrap();
 
-    mwk(&home)
+    mwc(&home)
         .args([
             "-s",
             "https://chef.example/organizations/acme",

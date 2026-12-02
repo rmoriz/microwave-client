@@ -1,4 +1,4 @@
-//! `mwk client …`
+//! `mwc client …`
 
 use std::path::PathBuf;
 

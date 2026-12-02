@@ -1,4 +1,4 @@
-# mwk bastion support — design
+# mwc bastion support — design
 
 - Date: 2026-12-02
 - Status: approved in conversation (approach A, auto-routing, `/_status` health check)
@@ -7,14 +7,14 @@
 ## Intent
 
 Operators reach the Chef server only through a bastion host. `knife-bastion`
-opens an SSH SOCKS proxy and routes Chef traffic through it. `mwk` gets the
+opens an SSH SOCKS proxy and routes Chef traffic through it. `mwc` gets the
 same workflow, without Ruby:
 
 ```sh
-mwk bastion start [--timeout SECONDS]
-mwk node list           # routed through the tunnel automatically
-mwk bastion status
-mwk bastion stop
+mwc bastion start [--timeout SECONDS]
+mwc node list           # routed through the tunnel automatically
+mwc bastion status
+mwc bastion stop
 ```
 
 ## Configuration
@@ -39,7 +39,7 @@ knife[:bastion_local_port] = 4443         # optional, default 4443
 - Auto-start: when an API command finds no live ControlMaster, it starts one
   before the first request (timeout from `knife[:bastion_timeout]`, default
   600, max 3600). `knife[:bastion_auto_start] = false` or
-  `MWK_BASTION_AUTO_START=0` restores the explicit-start behaviour. Commands
+  `MWC_BASTION_AUTO_START=0` restores the explicit-start behaviour. Commands
   that do not use the API (`config`, `ssl`, `bastion status/stop`) never
   auto-start.
 - An explicit `http_proxy`/`https_proxy` is ignored while bastion is enabled.
@@ -70,7 +70,7 @@ OpenSSH only; no native SSH implementation in v1.
 `ApiClient` installs `reqwest::Proxy::all("socks5h://127.0.0.1:<port>")` when
 `bastion_host` is set. `socks5h` resolves the Chef hostname at the bastion.
 Transport failures while bastion is enabled add: “Is the bastion tunnel
-running? Start it with `mwk bastion start`.” The SOCKS feature is enabled on
+running? Start it with `mwc bastion start`.” The SOCKS feature is enabled on
 reqwest; no new runtime crate is added.
 
 ## Errors
@@ -85,7 +85,7 @@ reqwest; no new runtime crate is added.
 - Unit: settings parsing (defaults, port strings, invalid values, user
   fallbacks), timeout clamping, exact SSH argument construction, state
   round-trip/permissions.
-- Integration with a fake `ssh` (`MWK_SSH`): start/stop/check behaviour, state
+- Integration with a fake `ssh` (`MWC_SSH`): start/stop/check behaviour, state
   file, timeout clamp in the command, “not running” error.
 - A small SOCKS5 test server forwards to wiremock, proving both status probing
   and automatic routing (a `node list` through the bastion reaches the mock).

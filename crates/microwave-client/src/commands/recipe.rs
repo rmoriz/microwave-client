@@ -1,4 +1,4 @@
-//! `mwk recipe …`
+//! `mwc recipe …`
 
 use clap::{Args, Subcommand};
 use serde_json::Value;

@@ -1,4 +1,4 @@
-//! `mwk cookbook …`
+//! `mwc cookbook …`
 
 use std::path::PathBuf;
 

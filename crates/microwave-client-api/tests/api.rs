@@ -85,7 +85,7 @@ async fn signs_get_with_protocol_1_3_and_sends_compat_headers() {
     );
     assert_eq!(header(request, "x-ops-server-api-version"), "2");
     assert_eq!(header(request, "x-chef-version"), "19.0.153");
-    assert!(header(request, "user-agent").starts_with("mwk/"));
+    assert!(header(request, "user-agent").starts_with("mwc/"));
     assert_eq!(
         header(request, "x-ops-content-hash"),
         "47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU="

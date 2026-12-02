@@ -23,9 +23,9 @@ fn setup(dir: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
     (dir.join("home"), key)
 }
 
-fn mwk(server: &MockServer, home: &Path, key: &Path) -> Command {
+fn mwc(server: &MockServer, home: &Path, key: &Path) -> Command {
     std::fs::create_dir_all(home).unwrap();
-    let mut command = Command::cargo_bin("mwk").unwrap();
+    let mut command = Command::cargo_bin("mwc").unwrap();
     command
         .env("HOME", home)
         .current_dir(home)
@@ -113,7 +113,7 @@ async fn uploads_only_needed_checksums_then_puts_the_manifest() {
 
     let dir = tempfile::tempdir().unwrap();
     let (home, key) = setup(dir.path());
-    mwk(&server, &home, &key)
+    mwc(&server, &home, &key)
         .args([
             "cookbook",
             "upload",
@@ -174,7 +174,7 @@ async fn missing_dependency_aborts_before_any_upload() {
 
     let dir = tempfile::tempdir().unwrap();
     let (home, key) = setup(dir.path());
-    mwk(&server, &home, &key)
+    mwc(&server, &home, &key)
         .args([
             "cookbook",
             "upload",
@@ -197,7 +197,7 @@ async fn no_check_dependencies_skips_the_lookup() {
 
     let dir = tempfile::tempdir().unwrap();
     let (home, key) = setup(dir.path());
-    mwk(&server, &home, &key)
+    mwc(&server, &home, &key)
         .args([
             "cookbook",
             "upload",
@@ -228,7 +228,7 @@ async fn frozen_conflict_is_reported() {
 
     let dir = tempfile::tempdir().unwrap();
     let (home, key) = setup(dir.path());
-    mwk(&server, &home, &key)
+    mwc(&server, &home, &key)
         .args([
             "cookbook",
             "upload",
@@ -264,7 +264,7 @@ async fn environment_constraint_is_updated() {
 
     let dir = tempfile::tempdir().unwrap();
     let (home, key) = setup(dir.path());
-    mwk(&server, &home, &key)
+    mwc(&server, &home, &key)
         .args([
             "-E",
             "prod",
@@ -286,7 +286,7 @@ async fn cookbook_without_metadata_json_is_rejected() {
     let parent = dir.path().join("cookbooks");
     std::fs::create_dir_all(parent.join("nometa")).unwrap();
 
-    mwk(&server, &home, &key)
+    mwc(&server, &home, &key)
         .args([
             "cookbook",
             "upload",

@@ -1,4 +1,4 @@
-//! `mwk tag …` — node tags.
+//! `mwc tag …` — node tags.
 
 use clap::{Args, Subcommand};
 use serde_json::Value;

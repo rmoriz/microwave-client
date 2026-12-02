@@ -17,9 +17,9 @@ fn setup(dir: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
     (dir.join("home"), key)
 }
 
-fn mwk(server: &MockServer, home: &Path, key: &Path) -> Command {
+fn mwc(server: &MockServer, home: &Path, key: &Path) -> Command {
     std::fs::create_dir_all(home).unwrap();
-    let mut command = Command::cargo_bin("mwk").unwrap();
+    let mut command = Command::cargo_bin("mwc").unwrap();
     command
         .env("HOME", home)
         .current_dir(home)
@@ -63,25 +63,25 @@ async fn list_prints_names_and_versions_or_all_versions() {
     let dir = tempfile::tempdir().unwrap();
     let (home, key) = setup(dir.path());
 
-    mwk(&server, &home, &key)
+    mwc(&server, &home, &key)
         .args(["cookbook", "list"])
         .assert()
         .code(0)
         .stdout("app: 1.0.0\nbase: 2.0.0\n");
 
-    mwk(&server, &home, &key)
+    mwc(&server, &home, &key)
         .args(["cookbook", "list", "-F", "json"])
         .assert()
         .code(0)
         .stdout(predicate::str::contains("\"app\"").and(predicate::str::contains("1.0.0")));
 
-    mwk(&server, &home, &key)
+    mwc(&server, &home, &key)
         .args(["cookbook", "list", "-a"])
         .assert()
         .code(0)
         .stdout("app: 1.0.0 1.1.0\n");
 
-    mwk(&server, &home, &key)
+    mwc(&server, &home, &key)
         .args(["cookbook", "list", "-w"])
         .assert()
         .code(0)
@@ -114,13 +114,13 @@ async fn show_lists_versions_or_prints_the_manifest() {
     let dir = tempfile::tempdir().unwrap();
     let (home, key) = setup(dir.path());
 
-    mwk(&server, &home, &key)
+    mwc(&server, &home, &key)
         .args(["cookbook", "show", "app"])
         .assert()
         .code(0)
         .stdout("app: 1.0.0\n");
 
-    mwk(&server, &home, &key)
+    mwc(&server, &home, &key)
         .args(["cookbook", "show", "app", "1.0.0"])
         .assert()
         .code(0)
@@ -168,7 +168,7 @@ async fn download_streams_files_and_respects_latest_and_force() {
     let (home, key) = setup(dir.path());
     let download_dir = dir.path().join("downloads");
 
-    mwk(&server, &home, &key)
+    mwc(&server, &home, &key)
         .args([
             "cookbook",
             "download",
@@ -187,7 +187,7 @@ async fn download_streams_files_and_respects_latest_and_force() {
         "package \"nginx\"\n"
     );
 
-    mwk(&server, &home, &key)
+    mwc(&server, &home, &key)
         .args([
             "cookbook",
             "download",
@@ -200,7 +200,7 @@ async fn download_streams_files_and_respects_latest_and_force() {
         .code(1)
         .stderr(predicate::str::contains("--force"));
 
-    mwk(&server, &home, &key)
+    mwc(&server, &home, &key)
         .args([
             "cookbook",
             "download",
@@ -225,7 +225,7 @@ async fn cookbook_delete_sends_delete_and_prompts() {
 
     let dir = tempfile::tempdir().unwrap();
     let (home, key) = setup(dir.path());
-    mwk(&server, &home, &key)
+    mwc(&server, &home, &key)
         .args(["-y", "cookbook", "delete", "app", "1.0.0"])
         .assert()
         .code(0)
@@ -254,7 +254,7 @@ async fn download_rejects_paths_that_escape_the_download_directory() {
     let dir = tempfile::tempdir().unwrap();
     let (home, key) = setup(dir.path());
     let download_dir = dir.path().join("downloads");
-    mwk(&server, &home, &key)
+    mwc(&server, &home, &key)
         .args([
             "cookbook",
             "download",
@@ -276,7 +276,7 @@ async fn a_path_looking_version_points_at_the_download_directory_flag() {
     let server = MockServer::start().await;
     let dir = tempfile::tempdir().unwrap();
     let (home, key) = setup(dir.path());
-    mwk(&server, &home, &key)
+    mwc(&server, &home, &key)
         .args(["cookbook", "download", "app", "/tmp"])
         .assert()
         .code(1)

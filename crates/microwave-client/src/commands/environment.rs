@@ -1,4 +1,4 @@
-//! `mwk environment …`
+//! `mwc environment …`
 
 use std::path::PathBuf;
 

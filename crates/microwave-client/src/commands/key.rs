@@ -1,4 +1,4 @@
-//! `mwk client key …`
+//! `mwc client key …`
 
 use std::path::{Path, PathBuf};
 
@@ -230,7 +230,7 @@ pub(crate) fn check_writable(path: &Path) -> Result<(), CliError> {
                 parent.display()
             )));
         }
-        let probe = parent.join(format!(".mwk-probe-{}", std::process::id()));
+        let probe = parent.join(format!(".mwc-probe-{}", std::process::id()));
         std::fs::write(&probe, b"").map_err(|error| {
             CliError::Message(format!("cannot write {}: {error}", path.display()))
         })?;

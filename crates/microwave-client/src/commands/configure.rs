@@ -1,4 +1,4 @@
-//! `mwk configure` — write a credentials profile.
+//! `mwc configure` — write a credentials profile.
 
 use std::path::PathBuf;
 

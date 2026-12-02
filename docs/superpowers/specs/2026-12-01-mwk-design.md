@@ -1,4 +1,4 @@
-# mwk — a Rust `knife` client for the Chef Infra Server API
+# mwc — a Rust `knife` client for the Chef Infra Server API
 
 - Date: 2026-12-01
 - Status: draft, awaiting approval
@@ -23,9 +23,9 @@ no-op then, and the file is uploaded as a root file.
 
 ## Goals
 
-- A `mwk` binary that is a drop-in replacement for the v1 command set: same subcommands, same
+- A `mwc` binary that is a drop-in replacement for the v1 command set: same subcommands, same
   flags, same config discovery, same signed requests, same output formats, same exit codes. The
-  tool is named `mwk` only: no second `knife` binary and no alias installation, so an existing
+  tool is named `mwc` only: no second `knife` binary and no alias installation, so an existing
   Ruby knife is never shadowed.
 - Works against `microwave-server` and against upstream Chef Infra Server / Cinc Server (verified
   against the microwave HTTP parity and pedant suites, later against a real server).
@@ -67,15 +67,15 @@ no-op then, and the file is uploaded as a root file.
 
 - Rust 1.94 minimum (matches the server workspace), edition 2021.
 - Crate names carry the `microwave-` prefix (`microwave-client`; any crate split out later,
-  `microwave-client-*`). The installed binary is `mwk`.
+  `microwave-client-*`). The installed binary is `mwc`.
 - `knife` CLI surface is the contract; help text may differ but flags must not. Behavioural
   baseline is the vendored 19.0.153 source; the docker-e2e workstation ships 19.3.4, so parity
-  harness differences from that gap are triaged, not treated as bugs in mwk by default.
+  harness differences from that gap are triaged, not treated as bugs in mwc by default.
 - Chef API quirks to respect: organization-scoped URLs (`/organizations/<org>`), URL-encoded
   object names, data bag item wrappers (`Chef::DataBagItem`), v0/v1 cookbook manifest segments vs
   v2 `all_files`, `X-Ops-Server-API-Version`, `X-Chef-Version`.
 - Signed requests: **protocol 1.3 only** (SHA-256, standard PKCS#1 v1.5). Upstream defaults to
-  `"1.1"` (SHA-1) and only picks 1.3 for FIPS/ssh-agent; mwk sends 1.3 because the target server
+  `"1.1"` (SHA-1) and only picks 1.3 for FIPS/ssh-agent; mwc sends 1.3 because the target server
   verifies it and it is the modern, standard-signature variant. `authentication_protocol_version`
   is accepted only as `"1.3"`; any other value is a clear error.
 - TLS: system roots by default, `trusted_certs_dir` adds PEM roots, `ssl_verify_mode :verify_none`
@@ -91,8 +91,8 @@ no-op then, and the file is uploaded as a root file.
 
 **Build approach**
 
-1. **Standalone repository with its own config and signing (chosen).** `../mwc/mwk`, crate
-   `microwave-client`, binary `mwk`, AGPL-3.0-only. The only duplicated logic is request signing
+1. **Standalone repository with its own config and signing (chosen).** `../mwc/mwc`, crate
+   `microwave-client`, binary `mwc`, AGPL-3.0-only. The only duplicated logic is request signing
    (~250 lines) and the credential/config loader; both are small and get golden-vector tests.
    Independent releases, independent CI, usable against any server, no cross-repo path deps.
 2. **Crate inside the microwave-server workspace** (`crates/microwave-client-cli`), reusing
@@ -124,8 +124,8 @@ v1 is done when all of this is true:
 ### Project layout
 
 ```
-mwk/
-  Cargo.toml                 # crate microwave-client, [[bin]] name = "mwk"
+mwc/
+  Cargo.toml                 # crate microwave-client, [[bin]] name = "mwc"
   rust-toolchain.toml        # 1.94
   src/main.rs                # tokio::main, panic hook, exit code mapping
   src/cli.rs                 # clap command tree, global options, dispatch
@@ -218,7 +218,7 @@ protocol version.
   spaces become `%20`). Query strings for search use the API's `q`/`start`/`rows` parameters.
 - Headers: `X-Chef-Version` (compatibility version, default matching knife 19.0.153; configurable),
   `X-Ops-Server-API-Version` (default `2`, overridable), `Accept: application/json`,
-  `Content-Type: application/json` for bodies, `User-Agent: mwk/<version>` (`X-Chef-Version` still
+  `Content-Type: application/json` for bodies, `User-Agent: mwc/<version>` (`X-Chef-Version` still
   carries the knife compatibility version the server checks).
 - Signing, protocol 1.3 only, verified against mixlib-authentication 3.0.10 and its fixtures:
   - Canonical path collapses duplicate slashes and strips a trailing slash (except `/`); the query
@@ -358,7 +358,7 @@ commands:
 - **Live integration (gated):** `MW_KNIFE_IT_URL`, `MW_KNIFE_IT_CLIENT`, `MW_KNIFE_IT_KEY`; creates
   and deletes a node, a data bag item and a role, uploads and downloads a fixture cookbook, runs a
   search, and checks `raw /_status`. Skipped when unset.
-- **Parity (later):** run upstream `knife` and `mwk` side by side in the docker-e2e
+- **Parity (later):** run upstream `knife` and `mwc` side by side in the docker-e2e
   workstation against the same server, compare `-F json` output for the v1 commands, and add the
   knife harness the claims file currently says is missing.
 
@@ -378,7 +378,7 @@ commands:
 - `from file` accepts `.json` and `.js` (JSON content) only. `.rb` object files (Ruby DSL roles,
   environments, nodes, data bags) are rejected with exit 30; converting to JSON is the documented
   workaround.
-- The docker-e2e workstation and seed still run Cinc Workstation. Moving them to `mwk` is a
+- The docker-e2e workstation and seed still run Cinc Workstation. Moving them to `mwc` is a
   follow-up milestone (needs option B for `org`/`user`/`group`, a ChefFS `list`, and a `berks`
   replacement in the seed), not part of v1.
 - Config files outside the documented Ruby subset fail hard (upstream would evaluate them).

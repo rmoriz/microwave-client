@@ -38,7 +38,7 @@ fn setup(dir: &Path, port: u16, server_url: &str) -> Env {
     let script = dir.join("ssh");
     std::fs::write(
         &script,
-        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$MWK_TEST_SSH_LOG\"\ncase \"$*\" in\n  *\"-O check\"*) [ -f \"$MWK_TEST_SSH_MARKER\" ] && exit 0 || exit 1 ;;\n  *\"-O exit\"*) rm -f \"$MWK_TEST_SSH_MARKER\"; exit 0 ;;\n  *) touch \"$MWK_TEST_SSH_MARKER\"; exit 0 ;;\nesac\n",
+        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$MWC_TEST_SSH_LOG\"\ncase \"$*\" in\n  *\"-O check\"*) [ -f \"$MWC_TEST_SSH_MARKER\" ] && exit 0 || exit 1 ;;\n  *\"-O exit\"*) rm -f \"$MWC_TEST_SSH_MARKER\"; exit 0 ;;\n  *) touch \"$MWC_TEST_SSH_MARKER\"; exit 0 ;;\nesac\n",
     )
     .unwrap();
     #[cfg(unix)]
@@ -56,14 +56,14 @@ fn setup(dir: &Path, port: u16, server_url: &str) -> Env {
     }
 }
 
-fn mwk(env: &Env) -> Command {
-    let mut command = Command::cargo_bin("mwk").unwrap();
+fn mwc(env: &Env) -> Command {
+    let mut command = Command::cargo_bin("mwc").unwrap();
     command
         .env("HOME", &env.home)
         .current_dir(&env.home)
-        .env("MWK_SSH", &env.script)
-        .env("MWK_TEST_SSH_LOG", &env.log)
-        .env("MWK_TEST_SSH_MARKER", &env.marker)
+        .env("MWC_SSH", &env.script)
+        .env("MWC_TEST_SSH_LOG", &env.log)
+        .env("MWC_TEST_SSH_MARKER", &env.marker)
         .env_remove("CHEF_PROFILE")
         .env_remove("CHEF_CREDENTIALS_FILE")
         .env_remove("KNIFE_HOME")
@@ -88,7 +88,7 @@ fn start_creates_the_tunnel_state_and_stop_closes_it() {
     let dir = tempfile::tempdir().unwrap();
     let env = setup(dir.path(), 4443, "https://chef.example/organizations/e2e");
 
-    mwk(&env)
+    mwc(&env)
         .args(["-c", env.config.to_str().unwrap(), "bastion", "start"])
         .assert()
         .code(0)
@@ -107,7 +107,7 @@ fn start_creates_the_tunnel_state_and_stop_closes_it() {
     assert!(log.contains("sleep 600"), "{log}");
     assert!(log.contains("alice@bastion.example.net"), "{log}");
 
-    mwk(&env)
+    mwc(&env)
         .args(["-c", env.config.to_str().unwrap(), "bastion", "stop"])
         .assert()
         .code(0)
@@ -125,7 +125,7 @@ fn timeout_is_clamped_to_one_hour() {
     let dir = tempfile::tempdir().unwrap();
     let env = setup(dir.path(), 4443, "https://chef.example/organizations/e2e");
 
-    mwk(&env)
+    mwc(&env)
         .args([
             "-c",
             env.config.to_str().unwrap(),
@@ -146,7 +146,7 @@ fn status_and_stop_report_a_closed_tunnel() {
     let env = setup(dir.path(), 4443, "https://chef.example/organizations/e2e");
 
     for subcommand in ["status", "stop"] {
-        mwk(&env)
+        mwc(&env)
             .args(["-c", env.config.to_str().unwrap(), "bastion", subcommand])
             .assert()
             .code(1)
@@ -170,7 +170,7 @@ async fn status_probes_status_through_the_socks_proxy() {
     let env = setup(dir.path(), socks.addr.port(), &server.uri());
     std::fs::write(&env.marker, b"").unwrap();
 
-    mwk(&env)
+    mwc(&env)
         .args(["-c", env.config.to_str().unwrap(), "bastion", "status"])
         .assert()
         .code(0)
@@ -205,7 +205,7 @@ async fn chef_requests_are_routed_through_the_bastion() {
     let key = dir.path().join("pivotal.pem");
     std::fs::write(&key, KEY_PEM).unwrap();
 
-    mwk(&env)
+    mwc(&env)
         .args([
             "-c",
             env.config.to_str().unwrap(),
@@ -248,7 +248,7 @@ async fn node_list_auto_starts_the_tunnel() {
     let key = dir.path().join("pivotal.pem");
     std::fs::write(&key, KEY_PEM).unwrap();
 
-    mwk(&env)
+    mwc(&env)
         .args([
             "-c",
             env.config.to_str().unwrap(),
@@ -289,7 +289,7 @@ async fn auto_start_can_be_disabled() {
     let key = dir.path().join("pivotal.pem");
     std::fs::write(&key, KEY_PEM).unwrap();
 
-    mwk(&env)
+    mwc(&env)
         .args([
             "-c",
             env.config.to_str().unwrap(),

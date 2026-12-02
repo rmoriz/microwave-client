@@ -15,7 +15,7 @@ pub use error::ApiError;
 use microwave_client_auth::{self as auth, CanonicalRequest};
 use microwave_client_config::{Config, SslVerifyMode};
 
-/// The upstream knife release whose behaviour mwk follows.
+/// The upstream knife release whose behaviour mwc follows.
 pub const KNIFE_COMPAT_VERSION: &str = "19.0.153";
 
 pub struct ApiClient {
@@ -119,7 +119,7 @@ impl ApiClient {
             key,
             client_name,
             api_version: config.api_version.clone(),
-            user_agent: format!("mwk/{}", env!("CARGO_PKG_VERSION")),
+            user_agent: format!("mwc/{}", env!("CARGO_PKG_VERSION")),
             verbosity,
             bastion,
         })

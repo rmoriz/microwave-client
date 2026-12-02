@@ -145,7 +145,7 @@ pub fn home_dir() -> PathBuf {
 }
 
 pub fn ssh_binary() -> String {
-    std::env::var("MWK_SSH")
+    std::env::var("MWC_SSH")
         .ok()
         .filter(|value| !value.trim().is_empty())
         .unwrap_or_else(|| "ssh".to_string())
@@ -153,7 +153,7 @@ pub fn ssh_binary() -> String {
 
 /// Whether an API command may start the tunnel on demand.
 pub fn auto_start_enabled(config: &Config) -> bool {
-    if let Ok(value) = std::env::var("MWK_BASTION_AUTO_START") {
+    if let Ok(value) = std::env::var("MWC_BASTION_AUTO_START") {
         if matches!(
             value.trim().to_ascii_lowercase().as_str(),
             "0" | "false" | "no" | "off"

@@ -1,3 +1,3 @@
-file "/tmp/mwk-live-marker" do
-  content "mwk"
+file "/tmp/mwc-live-marker" do
+  content "mwc"
 end

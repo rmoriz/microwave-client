@@ -1,4 +1,4 @@
-//! `mwk node …`
+//! `mwc node …`
 
 use std::path::PathBuf;
 

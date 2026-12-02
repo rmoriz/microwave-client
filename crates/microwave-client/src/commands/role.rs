@@ -1,4 +1,4 @@
-//! `mwk role …`
+//! `mwc role …`
 
 use std::path::PathBuf;
 

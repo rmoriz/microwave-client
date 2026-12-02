@@ -1,4 +1,4 @@
-//! `mwk search` — Chef search.
+//! `mwc search` — Chef search.
 
 use clap::Args;
 use serde_json::{json, Map, Value};

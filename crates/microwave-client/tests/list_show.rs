@@ -17,9 +17,9 @@ fn setup(dir: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
     (dir.join("home"), key)
 }
 
-fn mwk(server: &MockServer, home: &Path, key: &Path) -> Command {
+fn mwc(server: &MockServer, home: &Path, key: &Path) -> Command {
     std::fs::create_dir_all(home).unwrap();
-    let mut command = Command::cargo_bin("mwk").unwrap();
+    let mut command = Command::cargo_bin("mwc").unwrap();
     command
         .env("HOME", home)
         .current_dir(home)
@@ -52,13 +52,13 @@ async fn node_list_prints_names_and_supports_json_and_uris() {
     let dir = tempfile::tempdir().unwrap();
     let (home, key) = setup(dir.path());
 
-    mwk(&server, &home, &key)
+    mwc(&server, &home, &key)
         .args(["node", "list"])
         .assert()
         .code(0)
         .stdout("web1\nweb2\n");
 
-    let output = mwk(&server, &home, &key)
+    let output = mwc(&server, &home, &key)
         .args(["node", "list", "-F", "json"])
         .output()
         .unwrap();
@@ -67,7 +67,7 @@ async fn node_list_prints_names_and_supports_json_and_uris() {
         json!(["web1", "web2"])
     );
 
-    mwk(&server, &home, &key)
+    mwc(&server, &home, &key)
         .args(["node", "list", "-w"])
         .assert()
         .code(0)
@@ -99,7 +99,7 @@ async fn node_show_summary_and_subsets() {
     let dir = tempfile::tempdir().unwrap();
     let (home, key) = setup(dir.path());
 
-    mwk(&server, &home, &key)
+    mwc(&server, &home, &key)
         .args(["node", "show", "web1"])
         .assert()
         .code(0)
@@ -112,21 +112,21 @@ async fn node_show_summary_and_subsets() {
                 .and(predicate::str::contains("Tags:        a, b")),
         );
 
-    mwk(&server, &home, &key)
+    mwc(&server, &home, &key)
         .args(["node", "show", "web1", "-r"])
         .assert()
         .code(0)
         .stdout(predicate::str::contains("Run List: role[web]"))
         .stdout(predicate::str::contains("Environment:").not());
 
-    mwk(&server, &home, &key)
+    mwc(&server, &home, &key)
         .args(["-E", "other", "node", "show", "web1"])
         .assert()
         .code(0)
         .stdout(predicate::str::contains("Environment: prod"))
         .stdout(predicate::str::contains("Run List:").not());
 
-    mwk(&server, &home, &key)
+    mwc(&server, &home, &key)
         .args(["node", "show", "web1", "-a", "automatic.fqdn"])
         .assert()
         .code(0)
@@ -170,7 +170,7 @@ async fn role_environment_and_client_show_render() {
     let dir = tempfile::tempdir().unwrap();
     let (home, key) = setup(dir.path());
 
-    mwk(&server, &home, &key)
+    mwc(&server, &home, &key)
         .args(["role", "show", "web"])
         .assert()
         .code(0)
@@ -180,7 +180,7 @@ async fn role_environment_and_client_show_render() {
                 .and(predicate::str::contains("  recipe[apache]")),
         );
 
-    mwk(&server, &home, &key)
+    mwc(&server, &home, &key)
         .args(["environment", "show", "prod"])
         .assert()
         .code(0)
@@ -189,7 +189,7 @@ async fn role_environment_and_client_show_render() {
                 .and(predicate::str::contains("  apache: = 1.0.0")),
         );
 
-    mwk(&server, &home, &key)
+    mwc(&server, &home, &key)
         .args(["client", "show", "ci"])
         .assert()
         .code(0)
@@ -222,13 +222,13 @@ async fn data_bag_list_and_show() {
     let dir = tempfile::tempdir().unwrap();
     let (home, key) = setup(dir.path());
 
-    mwk(&server, &home, &key)
+    mwc(&server, &home, &key)
         .args(["data", "bag", "list"])
         .assert()
         .code(0)
         .stdout("secrets\n");
 
-    mwk(&server, &home, &key)
+    mwc(&server, &home, &key)
         .args(["data", "bag", "show", "secrets", "item1"])
         .assert()
         .code(0)
@@ -252,7 +252,7 @@ async fn recipe_list_prints_sorted_names() {
     let dir = tempfile::tempdir().unwrap();
     let (home, key) = setup(dir.path());
 
-    mwk(&server, &home, &key)
+    mwc(&server, &home, &key)
         .args(["recipe", "list"])
         .assert()
         .code(0)
@@ -273,7 +273,7 @@ async fn data_bag_show_without_an_item_lists_the_bag() {
 
     let dir = tempfile::tempdir().unwrap();
     let (home, key) = setup(dir.path());
-    mwk(&server, &home, &key)
+    mwc(&server, &home, &key)
         .args(["data", "bag", "show", "secrets"])
         .assert()
         .code(0)
@@ -293,7 +293,7 @@ async fn node_list_honours_the_environment_flag() {
 
     let dir = tempfile::tempdir().unwrap();
     let (home, key) = setup(dir.path());
-    mwk(&server, &home, &key)
+    mwc(&server, &home, &key)
         .args(["-E", "prod", "node", "list"])
         .assert()
         .code(0)

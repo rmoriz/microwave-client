@@ -18,9 +18,9 @@ fn setup(dir: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
     (dir.join("home"), key)
 }
 
-fn mwk(server: &MockServer, home: &Path, key: &Path) -> Command {
+fn mwc(server: &MockServer, home: &Path, key: &Path) -> Command {
     std::fs::create_dir_all(home).unwrap();
-    let mut command = Command::cargo_bin("mwk").unwrap();
+    let mut command = Command::cargo_bin("mwc").unwrap();
     command
         .env("HOME", home)
         .current_dir(home)
@@ -56,7 +56,7 @@ async fn search_prints_total_rows_and_id_only() {
     let dir = tempfile::tempdir().unwrap();
     let (home, key) = setup(dir.path());
 
-    mwk(&server, &home, &key)
+    mwc(&server, &home, &key)
         .args(["search", "node", "role:web"])
         .assert()
         .code(0)
@@ -66,7 +66,7 @@ async fn search_prints_total_rows_and_id_only() {
                 .and(predicate::str::contains("web2")),
         );
 
-    mwk(&server, &home, &key)
+    mwc(&server, &home, &key)
         .args(["search", "node", "role:web", "-i"])
         .assert()
         .code(0)
@@ -92,7 +92,7 @@ async fn search_filter_result_uses_partial_search() {
 
     let dir = tempfile::tempdir().unwrap();
     let (home, key) = setup(dir.path());
-    mwk(&server, &home, &key)
+    mwc(&server, &home, &key)
         .args([
             "search",
             "node",
@@ -129,7 +129,7 @@ async fn status_computes_elapsed_and_hides_old_nodes() {
     let dir = tempfile::tempdir().unwrap();
     let (home, key) = setup(dir.path());
 
-    let output = mwk(&server, &home, &key).args(["status"]).output().unwrap();
+    let output = mwc(&server, &home, &key).args(["status"]).output().unwrap();
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert!(stdout.contains("0 minutes"), "{stdout}");
     assert!(stdout.contains("2 minutes"), "{stdout}");
@@ -138,7 +138,7 @@ async fn status_computes_elapsed_and_hides_old_nodes() {
         "oldest first: {stdout}"
     );
 
-    mwk(&server, &home, &key)
+    mwc(&server, &home, &key)
         .args(["status", "--hide-by-mins", "1"])
         .assert()
         .code(0)
@@ -168,7 +168,7 @@ async fn status_sort_reverse_puts_the_oldest_first() {
     let dir = tempfile::tempdir().unwrap();
     let (home, key) = setup(dir.path());
 
-    let output = mwk(&server, &home, &key)
+    let output = mwc(&server, &home, &key)
         .args(["status", "--sort-reverse"])
         .output()
         .unwrap();
@@ -197,7 +197,7 @@ async fn status_supports_json_and_the_environment_filter() {
 
     let dir = tempfile::tempdir().unwrap();
     let (home, key) = setup(dir.path());
-    let output = mwk(&server, &home, &key)
+    let output = mwc(&server, &home, &key)
         .args(["-E", "prod", "status", "-F", "json"])
         .output()
         .unwrap();
@@ -235,7 +235,7 @@ async fn search_fetches_every_page() {
 
     let dir = tempfile::tempdir().unwrap();
     let (home, key) = setup(dir.path());
-    let output = mwk(&server, &home, &key)
+    let output = mwc(&server, &home, &key)
         .args(["search", "node", "*:*", "-R", "2", "-i"])
         .output()
         .unwrap();

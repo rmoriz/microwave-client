@@ -1,4 +1,4 @@
-//! `mwk status` — node check-in status.
+//! `mwc status` — node check-in status.
 
 use chrono::Utc;
 use clap::Args;

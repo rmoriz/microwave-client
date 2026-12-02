@@ -1,4 +1,4 @@
-//! `mwk raw` — send an arbitrary signed API request.
+//! `mwc raw` — send an arbitrary signed API request.
 
 use std::path::PathBuf;
 

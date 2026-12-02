@@ -37,8 +37,8 @@ pub enum OutputFormat {
 
 #[derive(Debug, Parser)]
 #[command(
-    name = "mwk",
-    about = "mwk — a Rust knife client for the Chef Infra Server API",
+    name = "mwc",
+    about = "mwc — a Rust knife client for the Chef Infra Server API",
     disable_version_flag = true
 )]
 pub struct Cli {
@@ -246,7 +246,7 @@ pub fn run() -> i32 {
 
     let Some(command) = cli.command else {
         eprintln!(
-            "You need to pass a sub-command (e.g., mwk SUB-COMMAND)\n\n{}",
+            "You need to pass a sub-command (e.g., mwc SUB-COMMAND)\n\n{}",
             Cli::command().render_usage()
         );
         return exit::ERROR;
@@ -334,7 +334,7 @@ pub fn run() -> i32 {
 
 fn version_line() -> String {
     format!(
-        "mwk {} (knife-compatible {})",
+        "mwc {} (knife-compatible {})",
         env!("CARGO_PKG_VERSION"),
         KNIFE_COMPAT_VERSION
     )

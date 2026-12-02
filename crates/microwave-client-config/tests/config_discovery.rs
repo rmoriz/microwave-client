@@ -154,18 +154,18 @@ fn defaults_fill_node_name_from_login_and_find_the_default_key() {
     let dir = tempfile::tempdir().unwrap();
     let locations = locations(dir.path());
     std::fs::create_dir_all(&locations.cwd).unwrap();
-    std::env::set_var("USER", "mwk-user");
-    std::env::set_var("LOGNAME", "mwk-user");
+    std::env::set_var("USER", "mwc-user");
+    std::env::set_var("LOGNAME", "mwc-user");
     write(
-        &locations.home.join(".chef/mwk-user.pem"),
+        &locations.home.join(".chef/mwc-user.pem"),
         "-----BEGIN RSA PRIVATE KEY-----\n",
     );
 
     let config = resolve(&locations, Overrides::default()).unwrap();
-    assert_eq!(config.node_name.as_deref(), Some("mwk-user"));
+    assert_eq!(config.node_name.as_deref(), Some("mwc-user"));
     assert_eq!(
         config.client_key.as_deref(),
-        Some(locations.home.join(".chef/mwk-user.pem").as_path())
+        Some(locations.home.join(".chef/mwc-user.pem").as_path())
     );
 }
 

@@ -1,4 +1,4 @@
-//! `mwk bastion start|status|stop` — SSH SOCKS tunnel to the Chef server.
+//! `mwc bastion start|status|stop` — SSH SOCKS tunnel to the Chef server.
 
 use std::net::{SocketAddr, TcpStream};
 use std::time::Duration;
