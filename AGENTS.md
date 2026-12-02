@@ -26,9 +26,10 @@ License: AGPL-3.0-only. Rust 1.94, edition 2021.
 2. **No Ruby at runtime.** `metadata.rb`, ERB templates and arbitrary Ruby
    config are rejected with actionable errors. `knife.rb` is evaluated by a
    strict in-repo subset evaluator.
-3. **Shell out only to `ssh` (and the user's editor).** The bastion tunnel and
-   bootstrap use OpenSSH so `~/.ssh/config`, agents, hardware keys, known_hosts
-   and `-J` keep working. Do not add a second SSH implementation.
+3. **Shell out only to `ssh` (and the user's editor).** The bastion tunnel,
+   bootstrap and `mwc ssh` use OpenSSH so `~/.ssh/config`, agents, hardware
+   keys, known_hosts and `-J` keep working. Do not add a second SSH
+   implementation.
 4. **Never leak secrets.** Client private keys, data bag secrets and plaintext
    data bag values must not appear in logs, argv (except the documented
    `--secret`), temp files or `Debug` output. Secret types have redacted
@@ -52,6 +53,7 @@ License: AGPL-3.0-only. Rust 1.94, edition 2021.
 | `crates/microwave-client-bastion` | OpenSSH ControlMaster tunnel, state, `/_status` probe |
 | `crates/microwave-client-bootstrap` | Cinc bootstrap script rendering and OpenSSH runner |
 | `crates/microwave-client-data-bag` | encrypted data bag detection and v1/v2/v3 crypto |
+| `crates/microwave-client-ssh` | node SSH target selection, OpenSSH argv and runner |
 | `docs/superpowers/specs` | design documents |
 | `docs/superpowers/plans` | implementation plans |
 | `fixtures/` | signing keys, cookbook fixtures, encrypted data bag fixtures |
@@ -78,7 +80,7 @@ cargo llvm-cov --workspace --summary-only
 
 Current line coverage is roughly 78%. Do not regress it without a reason.
 Tables are also useful per crate; the high-value crates are `auth`, `config`,
-`api`, `cookbook`, `bastion`, `bootstrap` and `data-bag`.
+`api`, `cookbook`, `bastion`, `bootstrap`, `data-bag` and `ssh`.
 
 ### Test layout
 
@@ -162,6 +164,17 @@ top-level assignments land in `Config::extra`.
 - Format v0 (YAML) is not detected and not written.
 - `--secret` is argv-visible; prefer `--secret-file`.
 
+### SSH (`mwc ssh`)
+
+- Search the `node` index, choose `cloud.public_hostname`/`fqdn` by default,
+  or a strict `-a` attribute; a missing explicit attribute is skipped.
+- One system `ssh` process per host, bounded by `-C`; stdout/stderr lines are
+  prefixed with the host. The exit status is the highest remote status; no
+  nodes or no target exits 10.
+- Do not force `-p 22`: omit `-p` when no port is configured so ssh_config can
+  decide. No PTY by default; `--pty` opts in.
+- `--exit-on-error` is long-only because `-e` is the global `--editor`.
+
 ### Bastion
 
 - One ControlMaster per host/user/home, keyed in a short `/tmp` socket path.
@@ -187,8 +200,10 @@ top-level assignments land in `Config::extra`.
 
 ## Known gaps / non-goals
 
-- No `knife ssh`, local mode/`serve`, ChefFS tree commands, policyfiles,
-  Supermarket or Vault.
+- No local mode/`serve`, ChefFS tree commands, policyfiles, Supermarket or
+  Vault.
+- `mwc ssh` has no password/sudo-password handling, no PTY by default, and no
+  interactive/screen/tmux modes.
 - No users, groups, organizations, ACLs or user keys.
 - No `metadata.rb` evaluation; cookbooks must ship `metadata.json`.
 - `.rb` object files are rejected; `from file` accepts JSON/JS-JSON only.

@@ -18,6 +18,7 @@ existing Ruby knife.
 | `microwave-client-bastion` | SSH ControlMaster tunnel, state, `/_status` probe |
 | `microwave-client-bootstrap` | Cinc bootstrap script rendering and OpenSSH runner |
 | `microwave-client-data-bag` | Chef encrypted data bag detection and v1/v2/v3 crypto |
+| `microwave-client-ssh` | node SSH target selection, OpenSSH argv and runner |
 | `microwave-client` | CLI, commands, models, editor, render, binary `mwc` |
 
 ## Status
@@ -26,8 +27,8 @@ v1 ("workstation minimum") covers configuration, signed requests, object CRUD,
 search, cookbook upload/download, server certificate handling, and encrypted
 data bags (v1/v2/v3 read, configured version write, default v3). Bootstrap over
 SSH is implemented for Linux/Cinc. Local mode, policyfiles, ChefFS tree
-commands, Supermarket, Vault, `knife ssh`, and server administration (users,
-groups, organizations, ACLs) are not implemented yet. See
+commands, Supermarket, Vault, and server administration (users, groups,
+organizations, ACLs) are not implemented yet. See
 [Known gaps](#known-gaps).
 
 - Design: `docs/superpowers/specs/2026-12-01-mwc-design.md`
@@ -162,6 +163,7 @@ credentials profile. A malformed file fails with its path.
 | `ssl` | `check`, `fetch` |
 | `bastion` | `start [--timeout SECONDS]`, `status`, `stop` |
 | `bootstrap` | Cinc bootstrap over SSH (`-N`, `-x`, `-r`, `--secret-file`, …) |
+| `ssh` | run a command on searched nodes (`QUERY COMMAND...`, `-a`, `-m`, `-C`, SSH options) |
 | `recipe` | `list` |
 
 Global flags: `-c/--config`, `--config-option`, `-V`, `--[no-]color`,
@@ -177,6 +179,7 @@ takes `-D/--download-directory` and `-N/--latest`; `-d` is always
 `--disable-editing`.
 
 ## Bootstrap
+
 
 `mwc bootstrap [USER@]HOST` creates a Cinc client and node through the API,
 writes the client key and configuration on the target over OpenSSH, installs
@@ -200,6 +203,31 @@ mwc bootstrap -N web1 -x rmoriz -G chef.moriz.net \
 - Install settings come from `knife[:bootstrap_url]`,
   `knife[:bootstrap_version]`, `knife[:bootstrap_preinstall_command]`, and
   `knife[:bootstrap_install_command]` when the matching flags are absent.
+
+## SSH
+
+`mwc ssh QUERY COMMAND...` runs one command on every node matching a Chef
+search query:
+
+```sh
+mwc ssh 'role:web' 'hostname; uptime'
+mwc ssh -a wt0 -G chef.moriz.net 'role:web' 'sudo cinc-client'
+```
+
+- The default target is `cloud.public_hostname`, then `fqdn`. An explicit
+  `-a`/`knife[:ssh_attribute]` is **strict**: a node without that attribute is
+  skipped, never run on its fqdn instead.
+- `-m/--manual-list` treats the query as a space-separated host list and
+  bypasses the search.
+- `-p` is passed only when `-p`/`knife[:ssh_port]` or a node's
+  `cloud.public_ssh_port` provides a port; otherwise `~/.ssh/config` decides.
+- SSH options: `-x`, `-i`, `-G` (jump host), `-A`, `-t` timeout,
+  `--[no-]host-key-verify`, `--[no-]pty` (no PTY by default) and `-C`
+  concurrency. `--exit-on-error` is long-only because `-e` is `--editor`.
+- Output is prefixed with the host; the exit status is the highest remote
+  status. No nodes or no usable attribute exits 10.
+- Key/agent auth only; there is no password or sudo-password handling. The
+  interactive/screen/tmux modes are not supported.
 
 ## Encrypted data bags
 
@@ -337,8 +365,10 @@ Requests use `X-Ops-Sign` protocol 1.3 only: SHA-256 with PKCS#1 v1.5
 - `from file` accepts JSON only; `.rb` object files exit 30.
 - Config files outside the documented Ruby subset fail hard.
 - Signing is 1.3-only.
-- No `knife ssh`, local mode/`serve`, ChefFS (`upload`, `download`, `diff`,
-  `list`, `show`), policyfiles, Supermarket, or Vault.
+- No local mode/`serve`, ChefFS (`upload`, `download`, `diff`, `list`, `show`),
+  policyfiles, Supermarket, or Vault.
+- `mwc ssh` has no password/sudo-password handling, no PTY by default, and no
+  interactive/screen/tmux modes.
 - Encrypted data bags support v1/v2/v3; v0 (YAML) is not detected or written.
 - Bootstrap is Linux/Cinc only: no Windows/WinRM, no Chef Infra Client, no
   license activation, no password SSH, and no sudo password.

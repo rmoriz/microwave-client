@@ -153,6 +153,103 @@ async fn manual_list_bypasses_search() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn cloud_hostname_port_and_ssh_flags_reach_ssh() {
+    let server = MockServer::start().await;
+    search(
+        &server,
+        json!([{
+            "name": "a",
+            "fqdn": "a.example",
+            "cloud": {"public_hostname": "a.cloud", "public_ssh_port": 2222}
+        }]),
+    )
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    let env = setup(dir.path());
+
+    mwc(&server, &env)
+        .args([
+            "ssh",
+            "-x",
+            "alice",
+            "-G",
+            "bastion",
+            "-i",
+            "/keys/id",
+            "-A",
+            "--no-host-key-verify",
+            "-t",
+            "30",
+            "--pty",
+            "role:web",
+            "hostname",
+        ])
+        .assert()
+        .code(0);
+
+    let log = std::fs::read_to_string(&env.log).unwrap();
+    for expected in [
+        "alice@a.cloud",
+        "-p 2222",
+        "-J bastion",
+        "-i /keys/id",
+        "-A",
+        "StrictHostKeyChecking=no",
+        "UserKnownHostsFile=/dev/null",
+        "ConnectTimeout=30",
+        "-t",
+    ] {
+        assert!(log.contains(expected), "missing {expected}: {log}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nodes_without_the_explicit_attribute_exit_10() {
+    let server = MockServer::start().await;
+    search(&server, json!([{"name": "a", "fqdn": "a.example"}])).await;
+    let dir = tempfile::tempdir().unwrap();
+    let env = setup(dir.path());
+
+    mwc(&server, &env)
+        .args(["ssh", "-a", "wt0", "role:web", "hostname"])
+        .assert()
+        .code(10)
+        .stderr(predicate::str::contains("attribute"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unconfigured_port_is_omitted_from_argv() {
+    let server = MockServer::start().await;
+    search(&server, json!([{"name": "a", "fqdn": "a.example"}])).await;
+    let dir = tempfile::tempdir().unwrap();
+    let env = setup(dir.path());
+
+    mwc(&server, &env)
+        .args(["ssh", "role:web", "hostname"])
+        .assert()
+        .code(0);
+
+    let log = std::fs::read_to_string(&env.log).unwrap();
+    assert!(!log.contains(" -p "), "{log}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_manual_user_is_not_prefixed_again() {
+    let server = MockServer::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let env = setup(dir.path());
+
+    mwc(&server, &env)
+        .args(["ssh", "-m", "-x", "bob", "alice@host", "hostname"])
+        .assert()
+        .code(0);
+
+    let log = std::fs::read_to_string(&env.log).unwrap();
+    assert!(log.contains("alice@host"), "{log}");
+    assert!(!log.contains("bob@alice@host"), "{log}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn no_search_results_exit_10() {
     let server = MockServer::start().await;
     search(&server, json!([])).await;

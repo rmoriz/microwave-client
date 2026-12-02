@@ -129,9 +129,10 @@ pub(crate) fn resolve(session: &Session, args: &SshArgs) -> Result<ResolvedSsh, 
         .ssh_user
         .clone()
         .or_else(|| knife_string(config, &["ssh_user", "connection_user"]));
-    let identity_file = args.ssh_identity_file.clone().or_else(|| {
-        knife_string(config, &["ssh_identity_file"]).map(PathBuf::from)
-    });
+    let identity_file = args
+        .ssh_identity_file
+        .clone()
+        .or_else(|| knife_string(config, &["ssh_identity_file"]).map(PathBuf::from));
     let port = args
         .ssh_port
         .or_else(|| knife_u16(config, &["ssh_port", "connection_port"]));
@@ -179,14 +180,10 @@ pub async fn run(session: &Session, args: SshArgs) -> Result<(), CliError> {
             "cloud": ["cloud"],
         });
         if let Some(attribute) = &resolved.attribute {
-            filter["target"] = serde_json::json!(attribute
-                .split('.')
-                .collect::<Vec<_>>());
+            filter["target"] = serde_json::json!(attribute.split('.').collect::<Vec<_>>());
         }
         if let Some(attribute) = &resolved.prefix_attribute {
-            filter["prefix"] = serde_json::json!(attribute
-                .split('.')
-                .collect::<Vec<_>>());
+            filter["prefix"] = serde_json::json!(attribute.split('.').collect::<Vec<_>>());
         }
         let (_, rows) = crate::commands::search::fetch_all(
             session.api().await?,
