@@ -1080,6 +1080,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "microwave-client-bootstrap"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
 name = "microwave-client-config"
 version = "0.1.0"
 dependencies = [

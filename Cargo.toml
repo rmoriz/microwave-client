@@ -6,6 +6,7 @@ members = [
     "crates/microwave-client-api",
     "crates/microwave-client-cookbook",
     "crates/microwave-client-bastion",
+    "crates/microwave-client-bootstrap",
     "crates/microwave-client",
 ]
 
