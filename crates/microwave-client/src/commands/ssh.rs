@@ -4,7 +4,9 @@ use std::path::PathBuf;
 
 use clap::{ArgAction, Args};
 use microwave_client_config::Config;
-use microwave_client_ssh::{SshSettings, DEFAULT_TIMEOUT};
+use microwave_client_ssh::{
+    manual_hosts, run as run_hosts, select_hosts, SshSettings, DEFAULT_TIMEOUT,
+};
 
 use crate::commands::{CliError, Session};
 
@@ -167,10 +169,63 @@ pub(crate) fn resolve(session: &Session, args: &SshArgs) -> Result<ResolvedSsh, 
     })
 }
 
-pub async fn run(_session: &Session, _args: SshArgs) -> Result<(), CliError> {
-    Err(CliError::Message(
-        "ssh execution is not wired yet".to_string(),
-    ))
+pub async fn run(session: &Session, args: SshArgs) -> Result<(), CliError> {
+    let resolved = resolve(session, &args)?;
+    let hosts = if resolved.manual {
+        manual_hosts(&resolved.query)
+    } else {
+        let mut filter = serde_json::json!({
+            "fqdn": ["fqdn"],
+            "cloud": ["cloud"],
+        });
+        if let Some(attribute) = &resolved.attribute {
+            filter["target"] = serde_json::json!(attribute
+                .split('.')
+                .collect::<Vec<_>>());
+        }
+        if let Some(attribute) = &resolved.prefix_attribute {
+            filter["prefix"] = serde_json::json!(attribute
+                .split('.')
+                .collect::<Vec<_>>());
+        }
+        let (_, rows) = crate::commands::search::fetch_all(
+            session.api().await?,
+            "node",
+            &resolved.query,
+            0,
+            1000,
+            Some(&filter),
+        )
+        .await?;
+        let selection = select_hosts(
+            &rows,
+            resolved.attribute.as_deref(),
+            resolved.prefix_attribute.as_deref(),
+        );
+        if selection.hosts.is_empty() {
+            let message = if rows.is_empty() {
+                "No nodes returned from search".to_string()
+            } else {
+                format!(
+                    "{} nodes found, but does not have the required attribute to establish the connection; use --attribute",
+                    selection.skipped
+                )
+            };
+            return Err(CliError::Exit(10, message));
+        }
+        selection.hosts
+    };
+
+    if hosts.is_empty() {
+        return Err(CliError::Exit(10, "No hosts given".to_string()));
+    }
+
+    let outcome = run_hosts(&hosts, &resolved.settings, &resolved.command).await;
+    if outcome.status == 0 {
+        Ok(())
+    } else {
+        Err(CliError::Exit(outcome.status, String::new()))
+    }
 }
 
 fn knife_string(config: &Config, keys: &[&str]) -> Option<String> {
