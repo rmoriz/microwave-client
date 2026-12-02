@@ -56,6 +56,10 @@ encryption envelopes. That is exactly what Chef writes and reads.
   ("decrypt it first"); `from file --encrypt` leaves a fully encrypted item
   unchanged and rejects a mixed item before the API write. `edit` decrypts
   first, so an envelope-shaped value that remains afterwards is an error.
+- Downgrade: `from file` never replaces a server-side encrypted item with
+  plaintext. If the existing item is encrypted and the file is plaintext, it is
+  encrypted with the configured version (using the CLI or config secret) even
+  without `--encrypt`; if no secret is available it fails before the write.
 - Printing plaintext when the user asked for raw encrypted data, or vice versa
   without saying so.
 
@@ -180,13 +184,25 @@ top-level `secret` / `secret_file` in the config file. A config that sets both
   item was encrypted or encryption was requested; otherwise save plaintext.
   Always PUT, matching the current data bag edit. `--print-after` prints the
   plaintext item that was saved.
-- **from file**: for each file, add the `id` from the filename as today. If the
-  item is already fully encrypted, do not re-encrypt it (even with `--encrypt`)
-  but still create/update it on the server with exactly the file's payload. If
-  it is mixed (some envelope values, some plaintext), fail before the API
-  write. Otherwise encrypt when requested, then create/update it. A folder is
-  processed in sorted order as today. "Unchanged" therefore means the payload,
-  not skipping the upload.
+- **from file**: for each file, add the `id` from the filename as today, then
+  GET the existing server item (404 means new). Decide per item:
+  - existing item encrypted, file item fully encrypted: do not re-encrypt it
+    (even with `--encrypt`); still create/update it with exactly the file's
+    payload.
+  - existing item encrypted, file item plaintext: encrypt it with the
+    configured version before the write, using the CLI or config secret. This
+    happens even without `--encrypt`; if no secret is available, fail before
+    the API write. A plaintext write over an encrypted server item is never
+    allowed.
+  - existing item encrypted, file item mixed (some envelopes, some plaintext):
+    fail before the API write.
+  - existing item unencrypted or absent: encrypt the plaintext file when
+    encryption was requested (`--encrypt` or a CLI secret); otherwise save it
+    plaintext as today.
+  - file item mixed or already encrypted and the server item unencrypted:
+    save the file payload as-is; no double encryption.
+  A folder is processed in sorted order as today. "Unchanged" therefore means
+  the payload, not skipping the upload.
 - **messages**: `Encrypting data bag using provided secret.`,
   `Encrypted data bag detected, decrypting with provided secret.`,
   `Encrypted data bag detected, but no secret provided for decoding. Displaying
@@ -205,6 +221,8 @@ top-level `secret` / `secret_file` in the config file. A config that sets both
 ### Failure behavior
 
 - Secret/file/version/flag validation happens before the API request.
+- `from file` over an encrypted server item without a usable secret is an
+  error before the write; the server item stays encrypted and untouched.
 - Decryption failures name the item and value but never include the secret or
   plaintext.
 - A failed editor or API write leaves the server item untouched; the editor
@@ -254,6 +272,11 @@ top-level `secret` / `secret_file` in the config file. A config that sets both
   - `edit` with `data_bag_encrypt_version = 2` writes v2;
   - `from file` encrypts each item, leaves a fully encrypted item unchanged,
     rejects a mixed item, and works in sorted order for a folder;
+  - `from file` over an existing encrypted item with a plaintext file encrypts
+    before the write with a config secret and without `--encrypt`; without any
+    secret it fails and the server item is untouched;
+  - `from file` over an existing encrypted item with a fully encrypted file
+    writes the file payload unchanged;
   - `create BAG` on an existing bag prints "already exists" and still creates
     the item; `create BAG --encrypt` without an item ignores the missing
     secret;
