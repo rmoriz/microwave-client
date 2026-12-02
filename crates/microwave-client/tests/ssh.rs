@@ -28,6 +28,7 @@ fn setup(dir: &Path) -> Env {
         &ssh,
         r#"#!/bin/sh
 printf '%s\n' "$*" >> "$MWC_TEST_SSH_LOG"
+for a in "$@"; do printf '[%s]\n' "$a" >> "$MWC_TEST_SSH_LOG"; done
 target=
 prev=
 for a in "$@"; do target=$prev; prev=$a; done
@@ -68,12 +69,23 @@ fn mwc(server: &MockServer, env: &Env) -> Command {
 }
 
 async fn search(server: &MockServer, rows: serde_json::Value) {
+    let rows = rows.as_array().cloned().unwrap_or_default();
+    let wrapped: Vec<serde_json::Value> = rows
+        .iter()
+        .enumerate()
+        .map(|(index, row)| {
+            json!({
+                "url": format!("http://chef/nodes/{index}"),
+                "data": row
+            })
+        })
+        .collect();
     Mock::given(method("POST"))
         .and(path("/organizations/e2e/search/node"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "total": rows.as_array().map(Vec::len).unwrap_or(0),
+            "total": wrapped.len(),
             "start": 0,
-            "rows": rows
+            "rows": wrapped
         })))
         .mount(server)
         .await;
@@ -117,7 +129,7 @@ async fn explicit_attribute_skips_nodes_without_it() {
     search(
         &server,
         json!([
-            {"name": "a", "wt0": "100.64.0.1", "fqdn": "a.example"},
+            {"name": "a", "target": "100.64.0.1", "fqdn": "a.example"},
             {"name": "b", "fqdn": "b.example"}
         ]),
     )
@@ -131,9 +143,23 @@ async fn explicit_attribute_skips_nodes_without_it() {
         .code(0);
 
     let log = std::fs::read_to_string(&env.log).unwrap();
-    assert_eq!(log.lines().count(), 1, "{log}");
+    assert_eq!(
+        log.lines()
+            .filter(|line| !line.starts_with('[') && !line.trim().is_empty())
+            .count(),
+        1,
+        "{log}"
+    );
     assert!(log.contains("100.64.0.1"), "{log}");
     assert!(!log.contains("b.example"), "{log}");
+
+    let requests = server.received_requests().await.unwrap();
+    let post = requests
+        .iter()
+        .find(|request| request.method.as_str() == "POST")
+        .unwrap();
+    let body: serde_json::Value = serde_json::from_slice(&post.body).unwrap();
+    assert_eq!(body["target"], json!(["wt0"]), "{body}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -148,7 +174,13 @@ async fn manual_list_bypasses_search() {
         .code(0);
 
     let log = std::fs::read_to_string(&env.log).unwrap();
-    assert_eq!(log.lines().count(), 2, "{log}");
+    assert_eq!(
+        log.lines()
+            .filter(|line| !line.starts_with('[') && !line.trim().is_empty())
+            .count(),
+        2,
+        "{log}"
+    );
     assert!(server.received_requests().await.unwrap().is_empty());
 }
 
@@ -181,6 +213,8 @@ async fn cloud_hostname_port_and_ssh_flags_reach_ssh() {
             "-t",
             "30",
             "--pty",
+            "-p",
+            "2200",
             "role:web",
             "hostname",
         ])
@@ -190,7 +224,7 @@ async fn cloud_hostname_port_and_ssh_flags_reach_ssh() {
     let log = std::fs::read_to_string(&env.log).unwrap();
     for expected in [
         "alice@a.cloud",
-        "-p 2222",
+        "-p 2200",
         "-J bastion",
         "-i /keys/id",
         "-A",
@@ -201,6 +235,35 @@ async fn cloud_hostname_port_and_ssh_flags_reach_ssh() {
     ] {
         assert!(log.contains(expected), "missing {expected}: {log}");
     }
+    assert!(!log.contains("-p 2222"), "{log}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn prefix_attribute_is_used_for_output() {
+    let server = MockServer::start().await;
+    search(
+        &server,
+        json!([{
+            "name": "a",
+            "fqdn": "a.example",
+            "prefix": "web"
+        }]),
+    )
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    let env = setup(dir.path());
+
+    mwc(&server, &env)
+        .args([
+            "ssh",
+            "--prefix-attribute",
+            "role_prefix",
+            "role:web",
+            "hostname",
+        ])
+        .assert()
+        .code(0)
+        .stdout(predicate::str::contains("web "));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -247,6 +310,22 @@ async fn a_manual_user_is_not_prefixed_again() {
     let log = std::fs::read_to_string(&env.log).unwrap();
     assert!(log.contains("alice@host"), "{log}");
     assert!(!log.contains("bob@alice@host"), "{log}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_multiword_command_is_one_argument() {
+    let server = MockServer::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let env = setup(dir.path());
+
+    mwc(&server, &env)
+        .args(["ssh", "-m", "host", "hostname uptime"])
+        .assert()
+        .code(0);
+
+    let log = std::fs::read_to_string(&env.log).unwrap();
+    assert!(log.contains("[hostname uptime]"), "{log}");
+    assert!(!log.contains("[uptime]\n"), "{log}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -303,6 +382,12 @@ async fn exit_on_error_stops_after_the_first_failure() {
         .code(7);
 
     let log = std::fs::read_to_string(&env.log).unwrap();
-    assert_eq!(log.lines().count(), 1, "{log}");
+    assert_eq!(
+        log.lines()
+            .filter(|line| !line.starts_with('[') && !line.trim().is_empty())
+            .count(),
+        1,
+        "{log}"
+    );
     assert!(log.contains("bad.example"), "{log}");
 }

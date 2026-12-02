@@ -40,19 +40,20 @@ pub fn select_hosts(
 ) -> Selection {
     let mut selection = Selection::default();
     for row in rows {
+        let item = row.get("data").unwrap_or(row);
         let target = match attribute {
-            Some(attribute) => lookup(row, attribute).and_then(string_value),
-            None => lookup(row, "cloud.public_hostname")
+            Some(_) => lookup(item, "target").and_then(string_value),
+            None => lookup(item, "cloud.public_hostname")
                 .and_then(string_value)
-                .or_else(|| lookup(row, "fqdn").and_then(string_value)),
+                .or_else(|| lookup(item, "fqdn").and_then(string_value)),
         };
-        let Some(target) = target else {
+        let Some(target) = target.filter(|target| valid_target(target)) else {
             selection.skipped += 1;
             continue;
         };
-        let port = lookup(row, "cloud.public_ssh_port").and_then(port_value);
+        let port = lookup(item, "cloud.public_ssh_port").and_then(port_value);
         let prefix = prefix_attribute
-            .and_then(|attribute| lookup(row, attribute))
+            .and_then(|_| lookup(item, "prefix"))
             .and_then(string_value)
             .unwrap_or_else(|| target.clone());
         selection.hosts.push(Host {
@@ -68,12 +69,22 @@ pub fn select_hosts(
 pub fn manual_hosts(query: &str) -> Vec<Host> {
     query
         .split_whitespace()
+        .filter(|entry| valid_target(entry))
         .map(|entry| Host {
             target: entry.to_string(),
             port: None,
             prefix: entry.to_string(),
         })
         .collect()
+}
+
+/// Targets come from node attributes, so they must never look like options.
+fn valid_target(target: &str) -> bool {
+    !target.is_empty()
+        && !target.starts_with('-')
+        && !target
+            .chars()
+            .any(|character| character.is_whitespace() || character.is_control())
 }
 
 fn lookup<'a>(value: &'a Value, path: &str) -> Option<&'a Value> {

@@ -23,7 +23,7 @@ pub fn ssh_argv(host: &Host, settings: &SshSettings, command: &str) -> Vec<Strin
         args.push("-i".to_string());
         args.push(identity_file.to_string_lossy().into_owned());
     }
-    if let Some(port) = host.port.or(settings.port) {
+    if let Some(port) = settings.port.or(host.port) {
         args.push("-p".to_string());
         args.push(port.to_string());
     }
@@ -31,6 +31,8 @@ pub fn ssh_argv(host: &Host, settings: &SshSettings, command: &str) -> Vec<Strin
         args.push("-J".to_string());
         args.push(gateway.clone());
     }
+    args.push("-o".to_string());
+    args.push("BatchMode=yes".to_string());
     args.push("-o".to_string());
     args.push(format!("ConnectTimeout={}", settings.timeout));
     args.push("-o".to_string());
@@ -41,6 +43,7 @@ pub fn ssh_argv(host: &Host, settings: &SshSettings, command: &str) -> Vec<Strin
         args.push("-o".to_string());
         args.push("UserKnownHostsFile=/dev/null".to_string());
     }
+    args.push("--".to_string());
     args.push(target(host, settings));
     args.push(command.to_string());
     args

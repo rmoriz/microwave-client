@@ -1,5 +1,6 @@
 //! Concurrent per-host OpenSSH execution.
 
+use std::io::{self, Write};
 use std::process::Stdio;
 
 use futures_util::future::join_all;
@@ -53,28 +54,29 @@ async fn run_one(
     command: &str,
     width: usize,
 ) -> i32 {
+    let prefix = format!("{:<width$} ", host.prefix, width = width);
     let argv = ssh_argv(host, settings, command);
     let child = Command::new(binary)
         .args(&argv)
+        .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn();
     let mut child = match child {
         Ok(child) => child,
         Err(error) => {
-            eprintln!("{}: could not run {binary}: {error}", host.prefix);
+            eprintln!("{prefix}could not run {binary}: {error}");
             return 255;
         }
     };
     let Some(stdout) = child.stdout.take() else {
-        eprintln!("{}: ssh stdout is unavailable", host.prefix);
+        eprintln!("{prefix}ssh stdout is unavailable");
         return 255;
     };
     let Some(stderr) = child.stderr.take() else {
-        eprintln!("{}: ssh stderr is unavailable", host.prefix);
+        eprintln!("{prefix}ssh stderr is unavailable");
         return 255;
     };
-    let prefix = format!("{:<width$} ", host.prefix, width = width);
     let out_task = tokio::spawn(print_lines(stdout, prefix.clone(), false));
     let err_task = tokio::spawn(print_lines(stderr, prefix, true));
     let status = child
@@ -91,12 +93,29 @@ async fn print_lines<R>(reader: R, prefix: String, stderr: bool)
 where
     R: AsyncRead + Unpin,
 {
-    let mut lines = BufReader::new(reader).lines();
-    while let Ok(Some(line)) = lines.next_line().await {
-        if stderr {
-            eprintln!("{prefix}{line}");
-        } else {
-            println!("{prefix}{line}");
+    let mut reader = BufReader::new(reader);
+    let mut buffer = Vec::new();
+    loop {
+        buffer.clear();
+        match reader.read_until(b'\n', &mut buffer).await {
+            Ok(0) => break,
+            Ok(_) => {
+                if stderr {
+                    let mut out = io::stderr();
+                    let _ = out.write_all(prefix.as_bytes());
+                    let _ = out.write_all(&buffer);
+                    let _ = out.flush();
+                } else {
+                    let mut out = io::stdout();
+                    let _ = out.write_all(prefix.as_bytes());
+                    let _ = out.write_all(&buffer);
+                    let _ = out.flush();
+                }
+            }
+            Err(error) => {
+                eprintln!("{prefix}could not read ssh output: {error}");
+                break;
+            }
         }
     }
 }

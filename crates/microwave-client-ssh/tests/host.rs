@@ -27,8 +27,8 @@ fn host() -> Host {
 #[test]
 fn explicit_attribute_is_strict_and_never_falls_back() {
     let rows = vec![
-        json!({"name": "a", "wt0": "100.64.0.1", "fqdn": "a.example"}),
-        json!({"name": "b", "fqdn": "b.example"}),
+        json!({"url": "http://chef/nodes/a", "data": {"target": "100.64.0.1", "fqdn": "a.example"}}),
+        json!({"url": "http://chef/nodes/b", "data": {"fqdn": "b.example"}}),
     ];
     let selection = select_hosts(&rows, Some("wt0"), None);
     assert_eq!(selection.hosts.len(), 1);
@@ -39,8 +39,8 @@ fn explicit_attribute_is_strict_and_never_falls_back() {
 #[test]
 fn default_target_prefers_cloud_hostname_then_fqdn() {
     let rows = vec![
-        json!({"name": "a", "cloud": {"public_hostname": "a.cloud"}, "fqdn": "a.example"}),
-        json!({"name": "b", "fqdn": "b.example"}),
+        json!({"url": "http://chef/nodes/a", "data": {"cloud": {"public_hostname": "a.cloud"}, "fqdn": "a.example"}}),
+        json!({"url": "http://chef/nodes/b", "data": {"fqdn": "b.example"}}),
     ];
     let selection = select_hosts(&rows, None, None);
     let targets: Vec<&str> = selection.hosts.iter().map(|h| h.target.as_str()).collect();
@@ -50,10 +50,12 @@ fn default_target_prefers_cloud_hostname_then_fqdn() {
 #[test]
 fn cloud_ssh_port_and_prefix_attribute_are_used() {
     let rows = vec![json!({
-        "name": "a",
-        "fqdn": "a.example",
-        "cloud": {"public_ssh_port": 2222},
-        "role_prefix": "web"
+        "url": "http://chef/nodes/a",
+        "data": {
+            "fqdn": "a.example",
+            "cloud": {"public_ssh_port": 2222},
+            "prefix": "web"
+        }
     })];
     let selection = select_hosts(&rows, None, Some("role_prefix"));
     assert_eq!(selection.hosts[0].port, Some(2222));
@@ -79,9 +81,12 @@ fn argv_uses_openssh_flags_and_omits_unconfigured_port() {
             "-J",
             "bastion",
             "-o",
+            "BatchMode=yes",
+            "-o",
             "ConnectTimeout=120",
             "-o",
             "StrictHostKeyChecking=yes",
+            "--",
             "alice@web1",
             "hostname",
         ]
@@ -105,12 +110,23 @@ fn pty_disables_t_and_host_key_verification_adds_no_known_hosts() {
 }
 
 #[test]
-fn an_explicit_port_wins_over_the_settings_port() {
+fn the_configured_port_wins_over_the_node_port() {
     let mut settings = settings();
     settings.port = Some(2200);
     let mut host = host();
     host.port = Some(2222);
     let argv = ssh_argv(&host, &settings, "true");
     let index = argv.iter().position(|arg| arg == "-p").unwrap();
-    assert_eq!(argv[index + 1], "2222");
+    assert_eq!(argv[index + 1], "2200");
+}
+
+#[test]
+fn option_like_targets_and_manual_entries_are_rejected() {
+    let rows = vec![json!({
+        "data": {"target": "-oProxyCommand=echo PWNED", "fqdn": "x.example"}
+    })];
+    let selection = select_hosts(&rows, Some("wt0"), None);
+    assert!(selection.hosts.is_empty());
+    assert_eq!(selection.skipped, 1);
+    assert!(manual_hosts("-oProxyCommand=id").is_empty());
 }

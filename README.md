@@ -180,7 +180,6 @@ takes `-D/--download-directory` and `-N/--latest`; `-d` is always
 
 ## Bootstrap
 
-
 `mwc bootstrap [USER@]HOST` creates a Cinc client and node through the API,
 writes the client key and configuration on the target over OpenSSH, installs
 Cinc only, and runs `cinc-client` once:
@@ -222,8 +221,9 @@ mwc ssh -a wt0 -G chef.moriz.net 'role:web' 'sudo cinc-client'
 - `-p` is passed only when `-p`/`knife[:ssh_port]` or a node's
   `cloud.public_ssh_port` provides a port; otherwise `~/.ssh/config` decides.
 - SSH options: `-x`, `-i`, `-G` (jump host), `-A`, `-t` timeout,
-  `--[no-]host-key-verify`, `--[no-]pty` (no PTY by default) and `-C`
-  concurrency. `--exit-on-error` is long-only because `-e` is `--editor`.
+  `--prefix-attribute`, `--[no-]host-key-verify`, `--[no-]pty` (no PTY by
+  default) and `-C` concurrency. `--exit-on-error` is long-only because `-e`
+  is `--editor`. Stdin is not forwarded to the remote hosts.
 - Output is prefixed with the host; the exit status is the highest remote
   status. No nodes or no usable attribute exits 10.
 - Key/agent auth only; there is no password or sudo-password handling. The

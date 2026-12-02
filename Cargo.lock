@@ -1245,7 +1245,6 @@ dependencies = [
  "futures-util",
  "serde_json",
  "tempfile",
- "thiserror",
  "tokio",
 ]
 

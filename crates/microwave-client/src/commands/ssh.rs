@@ -109,15 +109,17 @@ pub(crate) struct ResolvedSsh {
 }
 
 pub(crate) fn resolve(session: &Session, args: &SshArgs) -> Result<ResolvedSsh, CliError> {
-    let command = args.command.join(" ");
-    if matches!(
-        command.as_str(),
-        "interactive" | "screen" | "tmux" | "macterm" | "cssh"
-    ) {
-        return Err(CliError::Message(format!(
-            "ssh mode {command:?} is not supported"
-        )));
+    if let Some(first) = args.command.first() {
+        if matches!(
+            first.as_str(),
+            "interactive" | "screen" | "tmux" | "macterm" | "cssh"
+        ) {
+            return Err(CliError::Message(format!(
+                "ssh mode {first:?} is not supported"
+            )));
+        }
     }
+    let command = args.command.join(" ");
 
     let config = &session.config;
     let attribute = args
@@ -142,7 +144,7 @@ pub(crate) fn resolve(session: &Session, args: &SshArgs) -> Result<ResolvedSsh, 
         .or_else(|| knife_string(config, &["ssh_gateway"]));
     let forward_agent = args.forward_agent
         || knife_bool(config, &["forward_agent", "ssh_forward_agent"]).unwrap_or(false);
-    let host_key_verify = !args.no_host_key_verify;
+    let host_key_verify = args.host_key_verify || !args.no_host_key_verify;
     let timeout = args
         .ssh_timeout
         .or_else(|| knife_u64(config, &["ssh_timeout"]))
