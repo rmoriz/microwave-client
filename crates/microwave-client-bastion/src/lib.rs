@@ -203,7 +203,8 @@ pub fn home_dir() -> PathBuf {
 pub fn ssh_binary() -> String {
     std::env::var("MWC_SSH")
         .ok()
-        .filter(|value| !value.trim().is_empty())
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
         .unwrap_or_else(|| "ssh".to_string())
 }
 
@@ -330,6 +331,7 @@ pub fn master_running(settings: &Settings) -> bool {
         .unwrap_or(false)
 }
 
+#[derive(Debug)]
 pub struct State {
     pub host: String,
     pub user: String,
@@ -633,6 +635,88 @@ mod tests {
             Settings::from_config(&bool_port),
             Err(BastionError::InvalidPort(_))
         ));
+    }
+
+    static ENV_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+    #[test]
+    fn parse_port_handles_strings_and_invalid_values() {
+        assert_eq!(parse_port(&json!("5555")).unwrap(), 5555);
+        assert_eq!(parse_port(&json!(" 5555 ")).unwrap(), 5555);
+        for invalid in [json!(true), json!("x"), json!(-1), json!(0), json!(65536)] {
+            assert!(matches!(
+                parse_port(&invalid),
+                Err(BastionError::InvalidPort(_))
+            ));
+        }
+        assert_eq!(local_port(&Config::default()).unwrap(), DEFAULT_PORT);
+    }
+
+    fn fake_ssh(dir: &Path, body: &str) -> PathBuf {
+        let path = dir.join("ssh");
+        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        path
+    }
+
+    #[tokio::test]
+    async fn env_helpers_trim_and_ignore_empty_values() {
+        let _guard = ENV_LOCK.lock().await;
+        std::env::set_var("MWC_TEST_BASTION_ENV", "  value  ");
+        assert_eq!(
+            env_non_empty("MWC_TEST_BASTION_ENV").as_deref(),
+            Some("value")
+        );
+        std::env::set_var("MWC_TEST_BASTION_ENV", "   ");
+        assert!(env_non_empty("MWC_TEST_BASTION_ENV").is_none());
+        std::env::remove_var("MWC_TEST_BASTION_ENV");
+
+        std::env::set_var("MWC_SSH", "  custom-ssh  ");
+        assert_eq!(ssh_binary(), "custom-ssh");
+        std::env::set_var("MWC_SSH", "   ");
+        assert_eq!(ssh_binary(), "ssh");
+        std::env::remove_var("MWC_SSH");
+    }
+
+    #[tokio::test]
+    async fn start_tunnel_reports_a_failed_ssh() {
+        let _guard = ENV_LOCK.lock().await;
+        let dir = tempfile::tempdir().unwrap();
+        let ssh = fake_ssh(dir.path(), "exit 7");
+        std::env::set_var("MWC_SSH", &ssh);
+
+        let config = config(&[
+            ("bastion_host", json!("bastion")),
+            ("bastion_user", json!("alice")),
+        ]);
+        let mut settings = Settings::from_config(&config).unwrap().unwrap();
+        settings.home = dir.path().to_path_buf();
+        let error = start_tunnel(&settings, 1).await.unwrap_err();
+        assert!(matches!(error, BastionError::StartFailed(7)), "{error}");
+        std::env::remove_var("MWC_SSH");
+    }
+
+    #[tokio::test]
+    async fn start_tunnel_writes_state_on_success() {
+        let _guard = ENV_LOCK.lock().await;
+        let dir = tempfile::tempdir().unwrap();
+        let ssh = fake_ssh(dir.path(), "exit 0");
+        std::env::set_var("MWC_SSH", &ssh);
+
+        let config = config(&[
+            ("bastion_host", json!("bastion")),
+            ("bastion_user", json!("alice")),
+        ]);
+        let mut settings = Settings::from_config(&config).unwrap().unwrap();
+        settings.home = dir.path().to_path_buf();
+        let state = start_tunnel(&settings, 60).await.unwrap();
+        assert_eq!(state.host, "bastion");
+        assert!(read_state(dir.path()).is_some());
+        std::env::remove_var("MWC_SSH");
     }
 
     #[tokio::test]
