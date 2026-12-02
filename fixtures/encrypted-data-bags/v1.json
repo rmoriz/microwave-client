@@ -1,0 +1,39 @@
+{
+  "id": "sample",
+  "string": {
+    "encrypted_data": "URsIbGniCbwlN/hLdTWwiKRfu9Q+0EVKEnwe4poMxVM=\n",
+    "iv": "xggUJjrNkDiOcHdPoWrelA==\n",
+    "version": 1,
+    "cipher": "aes-256-cbc"
+  },
+  "number": {
+    "encrypted_data": "OfpmpK8obuzZGrtiTlhKRJP/qL5lahPjoaFKN+7tVU8=\n",
+    "iv": "x+s0jj+x4RWbx+uXynLzwA==\n",
+    "version": 1,
+    "cipher": "aes-256-cbc"
+  },
+  "boolean": {
+    "encrypted_data": "Pwhwl9IEKD91VkveMFFO0pc62428869lyzFp0hskxLA=\n",
+    "iv": "kx1y4RO5ku98pvpLriHABg==\n",
+    "version": 1,
+    "cipher": "aes-256-cbc"
+  },
+  "nothing": {
+    "encrypted_data": "uh5O5XSlvfho84afJvzaCYX8AxOmwvkh7JyMgFLPH+s=\n",
+    "iv": "NyPuoEB98CoslDclwCmvlg==\n",
+    "version": 1,
+    "cipher": "aes-256-cbc"
+  },
+  "array": {
+    "encrypted_data": "jdk1+MzOjkq/xYWTbZrAunoaEZvd5uaDJlSChTBJ1g0kzje6fQA0YYP4ESgV\nmp2D\n",
+    "iv": "5vspezz43GJenP/ABpHBKw==\n",
+    "version": 1,
+    "cipher": "aes-256-cbc"
+  },
+  "nested": {
+    "encrypted_data": "K4xttgxykkDY1L951mzrE6Hlg46f9XwGchUQJkPmj74FN9noaa4JbI+kY8iH\nbkdN\n",
+    "iv": "nIGSAZuv6ppLid+hjYvuvQ==\n",
+    "version": 1,
+    "cipher": "aes-256-cbc"
+  }
+}

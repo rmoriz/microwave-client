@@ -1,0 +1,10 @@
+{
+  "id": "fixed",
+  "value": {
+    "encrypted_data": "+H5CM4oCJxvplCM3d8FXHETH4fKrFeEL\n",
+    "iv": "MDEyMzQ1Njc4OWFi\n",
+    "auth_tag": "/VaPhKTJC82BbKpXADH+7Q==\n",
+    "version": 3,
+    "cipher": "aes-256-gcm"
+  }
+}
