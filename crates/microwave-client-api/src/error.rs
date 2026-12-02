@@ -84,3 +84,48 @@ fn snippet(text: &str, limit: usize) -> String {
         snippet
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extracts_error_arrays_messages_and_missing_keys() {
+        let error = ApiError::from_response(400, br#"{"error":["one","two"]}"#);
+        assert!(error.to_string().contains("one; two"), "{error}");
+
+        let error = ApiError::from_response(400, br#"{"message":"message text"}"#);
+        assert!(error.to_string().contains("message text"), "{error}");
+
+        let error = ApiError::from_response(400, br#"{"error_messages":"error texts"}"#);
+        assert!(error.to_string().contains("error texts"), "{error}");
+
+        let error = ApiError::from_response(400, br#"{"other":"x"}"#);
+        assert!(error.to_string().contains("other"), "{error}");
+
+        let error = ApiError::from_response(500, b"");
+        assert!(error.to_string().contains("empty response body"), "{error}");
+
+        let error = ApiError::from_response(401, br#"{"error":"denied"}"#);
+        assert!(error.to_string().contains("client_key"), "{error}");
+    }
+
+    #[test]
+    fn invalid_json_names_the_path_and_truncates_the_snippet() {
+        let long = format!("{} tail", "x".repeat(300));
+        let error = ApiError::invalid_json(
+            "nodes/web1",
+            &serde_json::from_str::<Value>(&long).unwrap_err(),
+            long.as_bytes(),
+        );
+        let message = error.to_string();
+        assert!(message.contains("nodes/web1"), "{message}");
+        assert!(message.contains('…'), "{message}");
+    }
+
+    #[test]
+    fn snippets_collapse_whitespace_and_respect_the_limit() {
+        assert_eq!(snippet("a \n b\tc", 20), "a b c");
+        assert_eq!(snippet("abc", 2), "ab…");
+    }
+}

@@ -562,6 +562,108 @@ mod tests {
     }
 
     #[test]
+    fn auto_start_and_timeout_read_config_values() {
+        assert!(auto_start_enabled(&Config::default()));
+        for value in [
+            json!(false),
+            json!("0"),
+            json!("false"),
+            json!("no"),
+            json!("off"),
+        ] {
+            let config = config(&[("bastion_auto_start", value.clone())]);
+            assert!(!auto_start_enabled(&config), "{value}");
+        }
+        for value in [json!(true), json!("1"), json!("yes"), json!("on")] {
+            let config = config(&[("bastion_auto_start", value.clone())]);
+            assert!(auto_start_enabled(&config), "{value}");
+        }
+
+        assert_eq!(configured_timeout(&Config::default()), DEFAULT_TIMEOUT);
+        for (value, expected) in [
+            (json!(60), 60),
+            (json!("90"), 90),
+            (json!(0), 1),
+            (json!(99999), MAX_TIMEOUT),
+            (json!("bad"), DEFAULT_TIMEOUT),
+        ] {
+            let config = config(&[("bastion_timeout", value.clone())]);
+            assert_eq!(configured_timeout(&config), expected, "{value}");
+        }
+    }
+
+    #[test]
+    fn chef_host_handles_valid_and_invalid_urls() {
+        assert_eq!(
+            chef_host(&Config {
+                chef_server_url: Some("https://chef.example:8443/organizations/e2e".into()),
+                ..Config::default()
+            }),
+            "chef.example"
+        );
+        assert_eq!(chef_host(&Config::default()), "");
+        assert_eq!(
+            chef_host(&Config {
+                chef_server_url: Some("not a url".into()),
+                ..Config::default()
+            }),
+            ""
+        );
+    }
+
+    #[test]
+    fn start_args_clamp_a_zero_timeout_and_reject_bool_ports() {
+        let settings_config = config(&[
+            ("bastion_host", json!("bastion")),
+            ("bastion_user", json!("alice")),
+        ]);
+        let settings = Settings::from_config(&settings_config).unwrap().unwrap();
+        assert_eq!(start_args(&settings, 0).last().unwrap(), "1");
+
+        let bool_port = config(&[
+            ("bastion_host", json!("bastion")),
+            ("bastion_user", json!("alice")),
+            ("bastion_local_port", json!(true)),
+        ]);
+        assert!(matches!(
+            Settings::from_config(&bool_port),
+            Err(BastionError::InvalidPort(_))
+        ));
+    }
+
+    #[test]
+    fn malformed_state_is_ignored() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = state_path(dir.path());
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "not json").unwrap();
+        assert!(read_state(dir.path()).is_none());
+        std::fs::write(&path, r#"{"host":"x"}"#).unwrap();
+        assert!(read_state(dir.path()).is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn state_file_is_private() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let config = config(&[
+            ("bastion_host", json!("bastion")),
+            ("bastion_user", json!("alice")),
+        ]);
+        let mut settings = Settings::from_config(&config).unwrap().unwrap();
+        settings.home = dir.path().to_path_buf();
+        write_state(&settings, 60).unwrap();
+        let mode = std::fs::metadata(state_path(dir.path()))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+
+    #[test]
     fn state_round_trips() {
         let dir = tempfile::tempdir().unwrap();
         let config = config(&[

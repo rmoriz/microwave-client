@@ -1153,6 +1153,7 @@ dependencies = [
  "rustls",
  "serde_json",
  "sha2",
+ "tempfile",
  "thiserror",
  "tokio",
  "wiremock",
@@ -1212,10 +1213,12 @@ dependencies = [
  "futures-util",
  "md-5",
  "microwave-client-api",
+ "microwave-client-config",
  "serde_json",
  "tempfile",
  "thiserror",
  "tokio",
+ "wiremock",
 ]
 
 [[package]]

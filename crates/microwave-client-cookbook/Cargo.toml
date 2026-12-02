@@ -16,4 +16,6 @@ thiserror.workspace = true
 tokio.workspace = true
 
 [dev-dependencies]
+microwave-client-config = { path = "../microwave-client-config" }
 tempfile.workspace = true
+wiremock.workspace = true

@@ -185,6 +185,169 @@ fn object_names_are_percent_encoded_per_segment() {
 }
 
 #[tokio::test]
+async fn put_post_delete_and_empty_delete_work() {
+    let server = MockServer::start().await;
+    Mock::given(method("PUT"))
+        .and(path("/organizations/e2e/nodes/web1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({"name": "web1"})))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/organizations/e2e/nodes"))
+        .respond_with(ResponseTemplate::new(201).set_body_json(serde_json::json!({"name": "web2"})))
+        .mount(&server)
+        .await;
+    Mock::given(method("DELETE"))
+        .and(path("/organizations/e2e/nodes/web1"))
+        .respond_with(ResponseTemplate::new(204))
+        .mount(&server)
+        .await;
+    Mock::given(method("DELETE"))
+        .and(path("/organizations/e2e/nodes/web2"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({"name": "web2"})))
+        .mount(&server)
+        .await;
+
+    let client = ApiClient::new(&config(&server), 0, None).unwrap();
+    assert_eq!(
+        client
+            .put_json("nodes/web1", &serde_json::json!({"name": "web1"}))
+            .await
+            .unwrap()["name"],
+        "web1"
+    );
+    assert_eq!(
+        client
+            .post_json("nodes", &serde_json::json!({"name": "web2"}))
+            .await
+            .unwrap()["name"],
+        "web2"
+    );
+    assert!(client.delete("nodes/web1").await.unwrap().is_none());
+    assert_eq!(
+        client.delete("nodes/web2").await.unwrap().unwrap()["name"],
+        "web2"
+    );
+}
+
+#[tokio::test]
+async fn unsigned_upload_and_stream_download_work() {
+    let server = MockServer::start().await;
+    Mock::given(method("PUT"))
+        .and(path("/upload"))
+        .respond_with(ResponseTemplate::new(200))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/file"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("hello"))
+        .mount(&server)
+        .await;
+
+    let client = ApiClient::new(&config(&server), 0, None).unwrap();
+    client
+        .put_bytes_unsigned(&format!("{}/upload", server.uri()), b"data", "md5==")
+        .await
+        .unwrap();
+
+    let dir = tempfile::tempdir().unwrap();
+    let destination = dir.path().join("file");
+    client
+        .stream_to(&format!("{}/file", server.uri()), &destination)
+        .await
+        .unwrap();
+    assert_eq!(std::fs::read(&destination).unwrap(), b"hello");
+}
+
+#[tokio::test]
+async fn stream_to_a_non_success_status_is_an_error() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/broken"))
+        .respond_with(ResponseTemplate::new(500).set_body_string("boom"))
+        .mount(&server)
+        .await;
+    let client = ApiClient::new(&config(&server), 0, None).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let error = client
+        .stream_to(
+            &format!("{}/broken", server.uri()),
+            &dir.path().join("file"),
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("500"), "{error}");
+}
+
+#[tokio::test]
+async fn absolute_urls_are_signed_by_their_path() {
+    let server = MockServer::start().await;
+    let other = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/absolute"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({"ok": true})))
+        .mount(&other)
+        .await;
+
+    let client = ApiClient::new(&config(&server), 0, None).unwrap();
+    let value = client
+        .get_json(&format!("{}/absolute", other.uri()))
+        .await
+        .unwrap();
+    assert_eq!(value["ok"], true);
+    let requests = other.received_requests().await.unwrap();
+    verify_signature(&requests[0], "2");
+}
+
+#[tokio::test]
+async fn configuration_errors_are_actionable() {
+    let server = MockServer::start().await;
+    let base = config(&server);
+
+    for url in ["not a url", "ftp://chef.example"] {
+        let mut config = base.clone();
+        config.chef_server_url = Some(url.to_string());
+        assert!(ApiClient::new(&config, 0, None).is_err(), "{url}");
+    }
+
+    let mut missing_name = base.clone();
+    missing_name.node_name = None;
+    assert!(ApiClient::new(&missing_name, 0, None).is_err());
+
+    let mut invalid_key = base.clone();
+    invalid_key.client_key_contents = Some("not a key".to_string());
+    assert!(ApiClient::new(&invalid_key, 0, None).is_err());
+
+    let mut missing_key_file = base.clone();
+    missing_key_file.client_key_contents = None;
+    missing_key_file.client_key = Some("/nonexistent/key.pem".into());
+    assert!(ApiClient::new(&missing_key_file, 0, None).is_err());
+
+    assert!(ApiClient::new(&base, 0, Some("not a proxy".to_string())).is_err());
+
+    let mut bad_proxy = base.clone();
+    bad_proxy
+        .extra
+        .insert("http_proxy".into(), serde_json::json!("not a proxy"));
+    assert!(ApiClient::new(&bad_proxy, 0, None).is_err());
+
+    let mut missing_certs = base.clone();
+    missing_certs.trusted_certs_dir = Some("/nonexistent/certs".into());
+    assert!(ApiClient::new(&missing_certs, 0, None).is_ok());
+
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("bad.pem"),
+        "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n",
+    )
+    .unwrap();
+    let mut bad_cert = base;
+    bad_cert.trusted_certs_dir = Some(dir.path().to_path_buf());
+    assert!(ApiClient::new(&bad_cert, 0, None).is_err());
+}
+
+#[tokio::test]
 async fn missing_key_or_server_is_a_config_error() {
     let server = MockServer::start().await;
     let mut missing_key = config(&server);
