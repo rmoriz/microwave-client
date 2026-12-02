@@ -522,8 +522,11 @@ async fn from_file(session: &Session, args: FromFileArgs) -> Result<(), CliError
                     )
                 })?);
             }
-            let encrypted =
-                Value::Object(encrypt_item(object, loaded_secret.as_ref().unwrap(), version)?);
+            let encrypted = Value::Object(encrypt_item(
+                object,
+                loaded_secret.as_ref().unwrap(),
+                version,
+            )?);
             eprintln!("Encrypting data bag item {id} using provided secret.");
             encrypted
         } else {

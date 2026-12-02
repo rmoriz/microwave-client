@@ -17,7 +17,10 @@ fn secret_files_are_stripped_like_ruby_and_debug_is_redacted() {
     std::fs::write(&path, b"\x00 \t inner-secret \r\n\x00").unwrap();
 
     let secret = Secret::from_file(&path).unwrap();
-    assert!(!format!("{secret:?}").contains("inner-secret"), "{secret:?}");
+    assert!(
+        !format!("{secret:?}").contains("inner-secret"),
+        "{secret:?}"
+    );
     assert_eq!(
         decrypt_value(
             &encrypt_value(&json!("x"), &secret, EncryptVersion::V3).unwrap(),
@@ -136,12 +139,10 @@ fn detection_requires_the_exact_chef_key_sets() {
 
 #[test]
 fn a_secret_file_with_a_trailing_nul_still_decrypts_the_fixture() {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../fixtures/encrypted-data-bags");
-    let raw: Value = serde_json::from_str(
-        &std::fs::read_to_string(root.join("v3-long-secret.json")).unwrap(),
-    )
-    .unwrap();
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/encrypted-data-bags");
+    let raw: Value =
+        serde_json::from_str(&std::fs::read_to_string(root.join("v3-long-secret.json")).unwrap())
+            .unwrap();
     let secret = Secret::from_file(&root.join("secret-long.txt")).unwrap();
     let plain = microwave_client_data_bag::decrypt_item(raw.as_object().unwrap(), &secret).unwrap();
     assert_eq!(plain["string"], json!("hello world"));
