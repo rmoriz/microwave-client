@@ -347,6 +347,7 @@ async fn create(session: &Session, args: &CreateArgs) -> Result<(), CliError> {
             abort_on_disable: false,
         },
     )?;
+    let encrypted = secret.is_some();
     let value = match secret {
         Some(secret) => {
             let values = outcome.value.as_object().ok_or_else(|| {
@@ -356,6 +357,9 @@ async fn create(session: &Session, args: &CreateArgs) -> Result<(), CliError> {
         }
         None => outcome.value,
     };
+    if encrypted {
+        eprintln!("Encrypting data bag using provided secret.");
+    }
 
     api.post_json(&bag_path, &value).await?;
     println!("Created data_bag_item[{item}]");
@@ -518,11 +522,10 @@ async fn from_file(session: &Session, args: FromFileArgs) -> Result<(), CliError
                     )
                 })?);
             }
-            Value::Object(encrypt_item(
-                object,
-                loaded_secret.as_ref().unwrap(),
-                version,
-            )?)
+            let encrypted =
+                Value::Object(encrypt_item(object, loaded_secret.as_ref().unwrap(), version)?);
+            eprintln!("Encrypting data bag item {id} using provided secret.");
+            encrypted
         } else {
             value.clone()
         };

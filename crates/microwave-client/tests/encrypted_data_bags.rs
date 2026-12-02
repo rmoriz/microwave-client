@@ -159,7 +159,8 @@ async fn create_an_item_in_an_existing_bag_and_encrypt_it() {
         ])
         .assert()
         .code(0)
-        .stdout(predicate::str::contains("Created data_bag_item[passwords]"));
+        .stdout(predicate::str::contains("Created data_bag_item[passwords]"))
+        .stderr(predicate::str::contains("Encrypting data bag"));
 
     let requests = server.received_requests().await.unwrap();
     let post = requests
@@ -682,7 +683,8 @@ async fn from_file_never_downgrades_an_encrypted_item() {
         ])
         .assert()
         .code(0)
-        .stdout(predicate::str::contains("Updated data_bag_item[passwords]"));
+        .stdout(predicate::str::contains("Updated data_bag_item[passwords]"))
+        .stderr(predicate::str::contains("Encrypting data bag"));
 
     let requests = server.received_requests().await.unwrap();
     let put = requests
