@@ -1,6 +1,8 @@
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
-use microwave_client_bootstrap::{render_script, BootstrapOptions, InstallSettings};
+use microwave_client_bootstrap::{
+    render_script, BootstrapOptions, InstallSettings, NodeSslVerifyMode, TrustedCert,
+};
 use serde_json::{json, Value};
 
 fn options() -> BootstrapOptions {
@@ -60,4 +62,52 @@ fn writes_the_core_cinc_files_and_runs_cinc_client() {
     assert_eq!(first_boot["run_list"], json!(["role[base]"]));
     assert_eq!(first_boot["tags"], json!(["web"]));
     assert_eq!(first_boot["tier"], json!("web"));
+}
+
+#[test]
+fn copies_a_binary_data_bag_secret_and_references_it() {
+    let mut opts = options();
+    opts.secret = Some(b"secret\x00line\n".to_vec());
+
+    let script = render_script(&opts).unwrap();
+    assert_eq!(
+        payload(&script, "/etc/cinc/encrypted_data_bag_secret"),
+        b"secret\x00line\n"
+    );
+    assert!(script.contains("write_file '/etc/cinc/encrypted_data_bag_secret' 600 "));
+    let client_rb = String::from_utf8(payload(&script, "/etc/cinc/client.rb")).unwrap();
+    assert!(client_rb.contains(
+        "encrypted_data_bag_secret \"/etc/cinc/encrypted_data_bag_secret\""
+    ));
+}
+
+#[test]
+fn writes_trusted_certs_and_ssl_settings() {
+    let mut opts = options();
+    opts.trusted_certs = vec![TrustedCert {
+        name: "ca.pem".into(),
+        contents: b"CA".to_vec(),
+    }];
+    opts.ssl_verify_mode = Some(NodeSslVerifyMode::None);
+    opts.verify_api_cert = Some(false);
+    opts.log_level = Some("debug".into());
+
+    let script = render_script(&opts).unwrap();
+    assert_eq!(payload(&script, "/etc/cinc/trusted_certs/ca.pem"), b"CA");
+    let client_rb = String::from_utf8(payload(&script, "/etc/cinc/client.rb")).unwrap();
+    assert!(client_rb.contains("trusted_certs_dir \"/etc/cinc/trusted_certs\""));
+    assert!(client_rb.contains("ssl_verify_mode :verify_none"));
+    assert!(client_rb.contains("verify_api_cert false"));
+    assert!(client_rb.contains("log_level :debug"));
+}
+
+#[test]
+fn omits_secret_certs_and_ssl_when_not_configured() {
+    let script = render_script(&options()).unwrap();
+    let client_rb = String::from_utf8(payload(&script, "/etc/cinc/client.rb")).unwrap();
+    assert!(!client_rb.contains("encrypted_data_bag_secret"));
+    assert!(!client_rb.contains("trusted_certs_dir"));
+    assert!(!client_rb.contains("ssl_verify_mode"));
+    assert!(!client_rb.contains("verify_api_cert"));
+    assert!(!script.contains("/etc/cinc/encrypted_data_bag_secret"));
 }

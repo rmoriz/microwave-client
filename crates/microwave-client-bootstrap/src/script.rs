@@ -69,6 +69,13 @@ pub fn render_script(opts: &BootstrapOptions) -> Result<String, BootstrapError> 
 
     script.push_str("mkdir -p /etc/cinc\n");
     script.push_str(&file_block("/etc/cinc/client.pem", 600, opts.client_pem.as_bytes()));
+    if let Some(secret) = &opts.secret {
+        script.push_str(&file_block(
+            "/etc/cinc/encrypted_data_bag_secret",
+            600,
+            secret,
+        ));
+    }
     script.push_str(&file_block(
         "/etc/cinc/client.rb",
         600,
@@ -79,6 +86,13 @@ pub fn render_script(opts: &BootstrapOptions) -> Result<String, BootstrapError> 
         600,
         &serde_json::to_vec(&first_boot(opts)).expect("first-boot JSON is serializable"),
     ));
+    for cert in &opts.trusted_certs {
+        script.push_str(&file_block(
+            &format!("/etc/cinc/trusted_certs/{}", cert.name),
+            644,
+            &cert.contents,
+        ));
+    }
 
     script.push('\n');
     script.push_str("if command -v cinc-client >/dev/null 2>&1; then\n");
@@ -106,6 +120,19 @@ fn validate(opts: &BootstrapOptions) -> Result<(), BootstrapError> {
     if opts.client_pem.trim().is_empty() {
         return Err(BootstrapError::Invalid("client private key is empty".into()));
     }
+    for cert in &opts.trusted_certs {
+        let valid = !cert.name.is_empty()
+            && cert
+                .name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
+        if !valid {
+            return Err(BootstrapError::Invalid(format!(
+                "invalid trusted certificate name {:?}",
+                cert.name
+            )));
+        }
+    }
     Ok(())
 }
 
@@ -119,7 +146,28 @@ fn client_rb(opts: &BootstrapOptions) -> String {
         "node_name \"{}\"\n",
         ruby_string(&opts.node_name)
     ));
+    if let Some(mode) = opts.ssl_verify_mode {
+        let mode = match mode {
+            NodeSslVerifyMode::Peer => "verify_peer",
+            NodeSslVerifyMode::None => "verify_none",
+        };
+        content.push_str(&format!("ssl_verify_mode :{mode}\n"));
+    }
+    if let Some(verify) = opts.verify_api_cert {
+        content.push_str(&format!("verify_api_cert {verify}\n"));
+    }
+    if let Some(level) = &opts.log_level {
+        content.push_str(&format!("log_level :{}\n", ruby_string(level)));
+    }
     content.push_str("log_location STDOUT\n");
+    if opts.secret.is_some() {
+        content.push_str(
+            "encrypted_data_bag_secret \"/etc/cinc/encrypted_data_bag_secret\"\n",
+        );
+    }
+    if !opts.trusted_certs.is_empty() {
+        content.push_str("trusted_certs_dir \"/etc/cinc/trusted_certs\"\n");
+    }
     content
 }
 
