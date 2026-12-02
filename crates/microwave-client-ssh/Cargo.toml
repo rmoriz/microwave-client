@@ -1,0 +1,16 @@
+[package]
+name = "microwave-client-ssh"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Chef node SSH command runner for mwc"
+
+[dependencies]
+futures-util.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

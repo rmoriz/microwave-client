@@ -1,0 +1,9 @@
+//! Run one command on Chef nodes over OpenSSH.
+
+pub mod command;
+pub mod error;
+pub mod host;
+
+pub use command::{ssh_argv, ssh_binary};
+pub use error::SshError;
+pub use host::{manual_hosts, select_hosts, Host, Selection, SshSettings};
