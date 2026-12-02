@@ -245,8 +245,12 @@ pub async fn start_tunnel(settings: &Settings, timeout: u64) -> Result<State, Ba
     if master_running(settings) {
         let _ = run_ssh(&exit_args(settings), true);
         remove_state(&settings.home);
-        let _ = std::fs::remove_file(&settings.control_path);
     }
+
+    // A socket left behind by a master that died without cleanup makes OpenSSH
+    // fall back to a plain forwarder ("already exists, disabling multiplexing"),
+    // so a new master is never created and the tunnel never comes up.
+    let _ = std::fs::remove_file(&settings.control_path);
 
     let status = run_ssh(&start_args(settings, timeout), false)?;
     if !status.success() {

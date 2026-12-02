@@ -36,9 +36,12 @@ fn setup(dir: &Path, port: u16, server_url: &str) -> Env {
     let log = dir.join("ssh.log");
     let marker = dir.join("ssh.marker");
     let script = dir.join("ssh");
+    // Mimics OpenSSH: `-O check` only succeeds while the master is alive, and
+    // a master is never created on a control socket path that already exists
+    // ("ControlSocket ... already exists, disabling multiplexing").
     std::fs::write(
         &script,
-        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$MWC_TEST_SSH_LOG\"\ncase \"$*\" in\n  *\"-O check\"*) [ -f \"$MWC_TEST_SSH_MARKER\" ] && exit 0 || exit 1 ;;\n  *\"-O exit\"*) rm -f \"$MWC_TEST_SSH_MARKER\"; exit 0 ;;\n  *) touch \"$MWC_TEST_SSH_MARKER\"; exit 0 ;;\nesac\n",
+        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$MWC_TEST_SSH_LOG\"\ncase \"$*\" in\n  *\"-O check\"*) [ -f \"$MWC_TEST_SSH_MARKER\" ] && exit 0 || exit 1 ;;\n  *\"-O exit\"*) rm -f \"$MWC_TEST_SSH_MARKER\"; exit 0 ;;\nesac\nsock=\"\"\nprevious=\"\"\nfor argument in \"$@\"; do\n  [ \"$previous\" = \"-S\" ] && sock=\"$argument\"\n  previous=\"$argument\"\ndone\nif [ -n \"$sock\" ] && [ -e \"$sock\" ]; then\n  echo \"ControlSocket $sock already exists, disabling multiplexing\" >&2\n  exit 0\nfi\ntouch \"$MWC_TEST_SSH_MARKER\"\nexit 0\n",
     )
     .unwrap();
     #[cfg(unix)]
@@ -75,6 +78,21 @@ fn mwc(env: &Env) -> Command {
 
 fn ssh_log(env: &Env) -> String {
     std::fs::read_to_string(&env.log).unwrap_or_default()
+}
+
+fn free_port() -> u16 {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.local_addr().unwrap().port()
+}
+
+/// Where the control socket for `port` lives, mirroring `Settings`.
+#[cfg(unix)]
+fn control_socket(home: &Path, port: u16) -> PathBuf {
+    use std::os::unix::fs::MetadataExt;
+    let uid = std::fs::metadata(home).unwrap().uid();
+    PathBuf::from("/tmp")
+        .join(format!("mwc-{uid}"))
+        .join(format!("bastion-{port}.sock"))
 }
 
 fn append_config(env: &Env, lines: &str) {
@@ -118,6 +136,33 @@ fn start_creates_the_tunnel_state_and_stop_closes_it() {
     assert!(!env.marker.exists());
     assert!(!env.home.join(".chef/bastion.json").exists());
     assert!(ssh_log(&env).contains("-O exit"), "{}", ssh_log(&env));
+}
+
+/// A master that dies without cleanup leaves its control socket behind.
+/// OpenSSH then refuses to become a master on that path and `mwc` reports
+/// "the bastion tunnel did not come up".
+#[cfg(unix)]
+#[test]
+fn start_replaces_a_stale_control_socket() {
+    let dir = tempfile::tempdir().unwrap();
+    let port = free_port();
+    let env = setup(dir.path(), port, "https://chef.example/organizations/e2e");
+
+    let socket = control_socket(&env.home, port);
+    std::fs::create_dir_all(socket.parent().unwrap()).unwrap();
+    drop(std::os::unix::net::UnixListener::bind(&socket).unwrap());
+    assert!(socket.exists(), "the stale socket fixture must exist");
+
+    mwc(&env)
+        .args(["-c", env.config.to_str().unwrap(), "bastion", "start"])
+        .assert()
+        .code(0)
+        .stdout(predicate::str::contains(
+            "OK:   Successfully started proxy on port",
+        ));
+
+    assert!(env.marker.exists(), "the tunnel must have been started");
+    let _ = std::fs::remove_file(&socket);
 }
 
 #[test]
