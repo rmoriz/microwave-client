@@ -76,6 +76,8 @@ on anything else:
 - `STDOUT`/`STDERR` as `log_location`
 
 Heredocs are rejected (the design's earlier sentence listing them was wrong).
+`require "knife-bastion/activate"` is ignored because bastion support is built
+in; every other `require` is rejected.
 Plain assignments to unknown keys are stored (Chef::Config behaviour).
 Conditionals, `require`, heredocs, blocks, and method chains are rejected.
 
@@ -145,7 +147,9 @@ tunnel is started. `mwk bastion status` checks the control socket, the SOCKS
 port and an unsigned `GET /_status` through the tunnel. `mwk bastion stop`
 exits the master. The state file is `~/.chef/bastion.json` (0600).
 
-`MWK_SSH` overrides the `ssh` binary (tests, non-standard installs). Explicit
+Existing `knife-bastion` configs work unchanged, including the
+`require "knife-bastion/activate"` line. `MWK_SSH` overrides the `ssh` binary
+(tests, non-standard installs). Explicit
 `http_proxy`/`https_proxy` are ignored while bastion is enabled. No native SSH
 implementation and no Windows support in v1.
 

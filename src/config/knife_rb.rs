@@ -627,6 +627,20 @@ impl Parser {
             _ => return Err(self.error_at(line, "expected a configuration key")),
         };
 
+        // The Ruby knife-bastion plugin is activated with a require in
+        // knife.rb. mwk has the functionality built in, so this specific
+        // require is a no-op; every other require stays an error.
+        if name == "require" {
+            if let Token::Str { quote, raw } = self.peek().clone() {
+                let value = self.eval_string(&raw, quote, line)?;
+                if value == "knife-bastion" || value.starts_with("knife-bastion/") {
+                    self.next();
+                    return Ok(());
+                }
+            }
+            return Err(self.error_at(line, "unsupported Ruby construct \"require\""));
+        }
+
         if RESERVED.contains(&name.as_str()) {
             return Err(self.error_at(line, format!("unsupported Ruby construct {name:?}")));
         }

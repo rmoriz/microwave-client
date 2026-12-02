@@ -142,3 +142,18 @@ fn applies_typed_keys_and_resolves_key_paths_against_the_working_directory() {
         Some("vim")
     );
 }
+
+#[test]
+fn knife_bastion_activation_is_a_noop() {
+    for source in [
+        "require \"knife-bastion/activate\"\nnode_name \"x\"\n",
+        "require 'knife-bastion/activate'\nnode_name \"x\"\n",
+        "require 'knife-bastion'\nnode_name \"x\"\n",
+    ] {
+        let map = eval_str(source, Path::new("/tmp/knife.rb")).unwrap();
+        assert_eq!(map["node_name"], "x", "{source}");
+    }
+
+    let error = eval_str("require \"json\"\n", Path::new("/tmp/knife.rb")).unwrap_err();
+    assert!(error.to_string().contains(":1:"), "{error}");
+}

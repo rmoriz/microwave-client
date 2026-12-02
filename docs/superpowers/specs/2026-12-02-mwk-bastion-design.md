@@ -28,6 +28,8 @@ knife[:bastion_network] = "corp"          # optional, only a reminder
 knife[:bastion_local_port] = 4443         # optional, default 4443
 ```
 
+- `require "knife-bastion/activate"` in `knife.rb` is accepted as a no-op
+  (bastion is built in); other `require` calls remain errors.
 - `bastion_host` required to enable anything; absent means no bastion.
 - User fallback: `knife[:bastion_user]`, `CHEF_USER`, `USER`, `LOGNAME`.
 - Port: integer or numeric string, 1..=65535, default 4443.
