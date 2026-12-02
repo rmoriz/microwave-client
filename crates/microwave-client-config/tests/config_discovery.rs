@@ -267,6 +267,27 @@ fn config_file_error_names_the_file_and_line() {
 }
 
 #[test]
+fn a_relative_client_key_resolves_against_the_config_file_directory() {
+    let _guard = ENV_LOCK.lock().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let locations = locations(dir.path());
+    // The classic layout: .chef/knife.rb next to admin.pem, invoked from below.
+    let config_file = dir.path().join("project/.chef/knife.rb");
+    write(&config_file, "client_key 'admin.pem'\n");
+    let key = dir.path().join("project/.chef/admin.pem");
+    write(&key, "-----BEGIN RSA PRIVATE KEY-----\n");
+
+    let config = resolve(&locations, Overrides::default()).unwrap();
+    assert_eq!(config.config_file.as_deref(), Some(config_file.as_path()));
+    assert_eq!(
+        config.client_key.as_deref(),
+        Some(key.as_path()),
+        "resolved from cwd {}",
+        locations.cwd.display()
+    );
+}
+
+#[test]
 fn a_key_next_to_the_config_file_wins_over_home() {
     let _guard = ENV_LOCK.lock().unwrap();
     let dir = tempfile::tempdir().unwrap();

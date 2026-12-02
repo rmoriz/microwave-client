@@ -37,7 +37,11 @@ pub fn eval_str(source: &str, path: &Path) -> Result<ConfigMap, ConfigError> {
 }
 
 /// Apply evaluated config-file values to a configuration.
-pub fn apply(map: &ConfigMap, cwd: &Path, config: &mut Config) -> Result<(), ConfigError> {
+///
+/// `base_dir` is the directory that relative paths in the map resolve against:
+/// the directory of the `knife.rb`/`config.d` file for file config, and the
+/// working directory for command-line overrides.
+pub fn apply(map: &ConfigMap, base_dir: &Path, config: &mut Config) -> Result<(), ConfigError> {
     for (key, value) in map {
         match key.as_str() {
             "node_name" => config.node_name = Some(value_string(key, value)?.to_string()),
@@ -51,7 +55,7 @@ pub fn apply(map: &ConfigMap, cwd: &Path, config: &mut Config) -> Result<(), Con
                     config.client_key = Some(if path.is_absolute() {
                         path
                     } else {
-                        cwd.join(path)
+                        base_dir.join(path)
                     });
                     config.client_key_contents = None;
                 }

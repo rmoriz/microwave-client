@@ -121,19 +121,19 @@ fn unknown_plain_assignments_are_stored() {
 }
 
 #[test]
-fn applies_typed_keys_and_resolves_key_paths_against_the_working_directory() {
+fn applies_typed_keys_and_resolves_key_paths_against_the_base_directory() {
     let map = eval_str(
         "node_name \"alice\"\nclient_key \"keys/alice.pem\"\nssl_verify_mode :verify_none\nverify_api_cert false\nknife[:editor] = \"vim\"\n",
-        Path::new("/repo/knife.rb"),
+        Path::new("/repo/.chef/knife.rb"),
     )
     .unwrap();
     let mut config = Config::default();
-    apply(&map, Path::new("/repo"), &mut config).unwrap();
+    apply(&map, Path::new("/repo/.chef"), &mut config).unwrap();
 
     assert_eq!(config.node_name.as_deref(), Some("alice"));
     assert_eq!(
         config.client_key.as_deref(),
-        Some(Path::new("/repo/keys/alice.pem"))
+        Some(Path::new("/repo/.chef/keys/alice.pem"))
     );
     assert_eq!(config.ssl_verify_mode, SslVerifyMode::VerifyNone);
     assert!(!config.verify_api_cert);

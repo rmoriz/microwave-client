@@ -37,14 +37,24 @@ impl Config {
 
         if let Some(path) = &config_file {
             let map = eval_file(path)?;
-            apply(&map, &locations.cwd, &mut config)?;
+            // knife expands a relative client_key against the directory of the
+            // config file that set it, not the working directory.
+            apply(
+                &map,
+                path.parent().unwrap_or_else(|| Path::new(".")),
+                &mut config,
+            )?;
             config.config_file = Some(path.clone());
         }
 
         if let Some(directory) = &config.config_d_dir {
             for path in dot_d_files(directory)? {
                 let map = eval_file(&path)?;
-                apply(&map, &locations.cwd, &mut config)?;
+                apply(
+                    &map,
+                    path.parent().unwrap_or_else(|| Path::new(".")),
+                    &mut config,
+                )?;
             }
         }
 

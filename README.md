@@ -101,6 +101,11 @@ in; every other `require` is rejected.
 Plain assignments to unknown keys are stored (Chef::Config behaviour).
 Conditionals, `require`, heredocs, blocks, and method chains are rejected.
 
+A relative `client_key` in `knife.rb` (or a `config_d_dir` file) resolves
+against the directory of the file that set it, as knife does — so
+`.chef/knife.rb` plus `client_key 'admin.pem'` finds `.chef/admin.pem` from any
+working directory. A `-k` path resolves against the working directory.
+
 ## mwc TOML configuration
 
 Optional, in addition to `knife.rb`:
