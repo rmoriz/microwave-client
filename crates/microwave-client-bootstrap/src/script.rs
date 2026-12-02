@@ -31,7 +31,7 @@ pub struct InstallSettings {
 }
 
 /// Everything the remote script needs.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct BootstrapOptions {
     pub node_name: String,
     pub chef_server_url: String,
@@ -49,9 +49,80 @@ pub struct BootstrapOptions {
     pub guard_identity: bool,
 }
 
+impl std::fmt::Debug for BootstrapOptions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BootstrapOptions")
+            .field("node_name", &self.node_name)
+            .field("chef_server_url", &self.chef_server_url)
+            .field("environment", &self.environment)
+            .field("run_list", &self.run_list)
+            .field("tags", &self.tags)
+            .field("attributes", &self.attributes)
+            .field("client_pem", &"<redacted>")
+            .field("secret", &self.secret.as_ref().map(|_| "<redacted>"))
+            .field("trusted_certs", &self.trusted_certs)
+            .field("ssl_verify_mode", &self.ssl_verify_mode)
+            .field("verify_api_cert", &self.verify_api_cert)
+            .field("log_level", &self.log_level)
+            .field("install", &self.install)
+            .field("guard_identity", &self.guard_identity)
+            .finish()
+    }
+}
+
+/// Validate everything that is known before the API client and node exist.
+pub fn validate_plan(opts: &BootstrapOptions) -> Result<(), BootstrapError> {
+    if opts.node_name.trim().is_empty() {
+        return Err(BootstrapError::Invalid("node name is empty".into()));
+    }
+    if opts.chef_server_url.trim().is_empty() {
+        return Err(BootstrapError::Invalid("chef_server_url is empty".into()));
+    }
+    if !matches!(
+        opts.install.channel.as_str(),
+        "stable" | "current" | "unstable"
+    ) {
+        return Err(BootstrapError::Invalid(format!(
+            "unknown channel {:?}; expected stable, current or unstable",
+            opts.install.channel
+        )));
+    }
+    let version_valid = !opts.install.version.is_empty()
+        && opts
+            .install
+            .version
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
+    if !version_valid {
+        return Err(BootstrapError::Invalid(format!(
+            "invalid Cinc version {:?}",
+            opts.install.version
+        )));
+    }
+    for cert in &opts.trusted_certs {
+        let valid = !cert.name.is_empty()
+            && cert
+                .name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
+        if !valid {
+            return Err(BootstrapError::Invalid(format!(
+                "invalid trusted certificate name {:?}",
+                cert.name
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// Render the full remote bootstrap script.
 pub fn render_script(opts: &BootstrapOptions) -> Result<String, BootstrapError> {
-    validate(opts)?;
+    validate_plan(opts)?;
+    if opts.client_pem.trim().is_empty() {
+        return Err(BootstrapError::Invalid(
+            "client private key is empty".into(),
+        ));
+    }
 
     let mut script = String::new();
     script.push_str("#!/bin/sh\n");
@@ -80,6 +151,7 @@ pub fn render_script(opts: &BootstrapOptions) -> Result<String, BootstrapError> 
     );
 
     script.push_str("mkdir -p /etc/cinc\n");
+    script.push_str("chmod 755 /etc/cinc\n");
     script.push_str(&file_block(
         "/etc/cinc/client.pem",
         600,
@@ -126,61 +198,17 @@ pub fn render_script(opts: &BootstrapOptions) -> Result<String, BootstrapError> 
     Ok(script)
 }
 
-fn validate(opts: &BootstrapOptions) -> Result<(), BootstrapError> {
-    if opts.node_name.trim().is_empty() {
-        return Err(BootstrapError::Invalid("node name is empty".into()));
-    }
-    if opts.chef_server_url.trim().is_empty() {
-        return Err(BootstrapError::Invalid("chef_server_url is empty".into()));
-    }
-    if opts.client_pem.trim().is_empty() {
-        return Err(BootstrapError::Invalid(
-            "client private key is empty".into(),
-        ));
-    }
-    if !matches!(
-        opts.install.channel.as_str(),
-        "stable" | "current" | "unstable"
-    ) {
-        return Err(BootstrapError::Invalid(format!(
-            "unknown channel {:?}; expected stable, current or unstable",
-            opts.install.channel
-        )));
-    }
-    let version_valid = !opts.install.version.is_empty()
-        && opts
-            .install
-            .version
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
-    if !version_valid {
-        return Err(BootstrapError::Invalid(format!(
-            "invalid Cinc version {:?}",
-            opts.install.version
-        )));
-    }
-    for cert in &opts.trusted_certs {
-        let valid = !cert.name.is_empty()
-            && cert
-                .name
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
-        if !valid {
-            return Err(BootstrapError::Invalid(format!(
-                "invalid trusted certificate name {:?}",
-                cert.name
-            )));
-        }
-    }
-    Ok(())
+fn identity_guard(node: &str) -> String {
+    identity_guard_at("/etc/cinc/client.rb", node)
 }
 
-fn identity_guard(node: &str) -> String {
+fn identity_guard_at(path: &str, node: &str) -> String {
+    let path = shell_quote(path);
     format!(
-        r#"if [ -f /etc/cinc/client.rb ]; then
-  existing=$(sed -n 's/^[[:space:]]*node_name[[:space:]]*"\([^"]*\)".*/\1/p' /etc/cinc/client.rb | head -n 1)
+        r#"if [ -f {path} ]; then
+  existing=$(sed -n "s/^[[:space:]]*node_name[[:space:]]*[\"']\([^\"']*\)[\"'].*/\1/p" {path} | head -n 1)
   if [ -z "$existing" ]; then
-    echo 'ERROR: /etc/cinc/client.rb has no node_name; rerun with -y to overwrite it' >&2
+    echo 'ERROR: the existing client.rb has no node_name; rerun with -y to overwrite it' >&2
     exit 1
   fi
   if [ "$existing" != {} ]; then
@@ -260,7 +288,9 @@ fn client_rb(opts: &BootstrapOptions) -> String {
 
 fn first_boot(opts: &BootstrapOptions) -> Value {
     let mut attributes = opts.attributes.clone();
-    attributes.insert("run_list".into(), json!(opts.run_list));
+    if !opts.run_list.is_empty() {
+        attributes.insert("run_list".into(), json!(opts.run_list));
+    }
     if !opts.tags.is_empty() {
         attributes.insert("tags".into(), json!(opts.tags));
     }
@@ -282,4 +312,53 @@ fn ruby_string(value: &str) -> String {
 
 fn shell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::Command;
+
+    fn run_guard(contents: Option<&str>, node: &str) -> (i32, String) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("client.rb");
+        if let Some(contents) = contents {
+            std::fs::write(&path, contents).unwrap();
+        }
+        let guard = identity_guard_at(path.to_str().unwrap(), node);
+        let output = Command::new("sh").arg("-c").arg(&guard).output().unwrap();
+        (
+            output.status.code().unwrap_or(-1),
+            String::from_utf8_lossy(&output.stderr).into_owned(),
+        )
+    }
+
+    #[test]
+    fn guard_accepts_the_same_identity_with_double_quotes() {
+        assert_eq!(run_guard(Some("node_name \"web1\"\n"), "web1").0, 0);
+    }
+
+    #[test]
+    fn guard_accepts_the_same_identity_with_single_quotes() {
+        assert_eq!(run_guard(Some("node_name 'web1'\n"), "web1").0, 0);
+    }
+
+    #[test]
+    fn guard_rejects_a_different_identity() {
+        let (code, stderr) = run_guard(Some("node_name \"other\"\n"), "web1");
+        assert_eq!(code, 1);
+        assert!(stderr.contains("other"), "{stderr}");
+    }
+
+    #[test]
+    fn guard_rejects_a_file_without_a_node_name() {
+        let (code, stderr) = run_guard(Some("log_level :info\n"), "web1");
+        assert_eq!(code, 1);
+        assert!(stderr.contains("no node_name"), "{stderr}");
+    }
+
+    #[test]
+    fn guard_accepts_a_missing_file() {
+        assert_eq!(run_guard(None, "web1").0, 0);
+    }
 }

@@ -254,6 +254,7 @@ pub(crate) fn resolve(
         install,
         guard_identity: !session.ui.yes,
     };
+    microwave_client_bootstrap::validate_plan(&options)?;
 
     Ok(ResolvedBootstrap { options, ssh })
 }
@@ -545,6 +546,12 @@ pub async fn run(session: &Session, args: BootstrapArgs) -> Result<(), CliError>
     println!("Creating new node for {name}");
     let node_api = session.api_with_credentials(&name, &private_key).await?;
     let mut normal = resolved.options.attributes.clone();
+    let attribute_run_list = normal.remove("run_list");
+    let run_list = if !resolved.options.run_list.is_empty() {
+        serde_json::json!(&resolved.options.run_list)
+    } else {
+        attribute_run_list.unwrap_or_else(|| serde_json::json!([]))
+    };
     if !resolved.options.tags.is_empty() {
         normal.insert(
             "tags".to_string(),
@@ -553,7 +560,7 @@ pub async fn run(session: &Session, args: BootstrapArgs) -> Result<(), CliError>
     }
     let mut body = serde_json::json!({
         "name": &name,
-        "run_list": &resolved.options.run_list,
+        "run_list": run_list,
         "normal": normal,
     });
     if let Some(environment) = &resolved.options.environment {
@@ -739,6 +746,25 @@ mod tests {
         );
         let error = resolve(&session, &args("web1")).unwrap_err().to_string();
         assert!(error.contains("secret"), "{error}");
+    }
+
+    #[test]
+    fn a_missing_server_url_fails_before_ssh() {
+        let mut session = session();
+        session.config.chef_server_url = None;
+        let error = resolve(&session, &args("web1")).unwrap_err().to_string();
+        assert!(error.contains("chef_server_url"), "{error}");
+    }
+
+    #[test]
+    fn rejects_an_unknown_channel_before_the_api() {
+        let mut session = session();
+        session
+            .config
+            .knife
+            .insert("channel".into(), serde_json::json!("beta"));
+        let error = resolve(&session, &args("web1")).unwrap_err().to_string();
+        assert!(error.contains("channel"), "{error}");
     }
 
     #[test]

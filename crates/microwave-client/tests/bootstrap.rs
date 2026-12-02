@@ -75,11 +75,13 @@ async fn mount_absent(server: &MockServer) {
     Mock::given(method("GET"))
         .and(path("/organizations/e2e/nodes/web1"))
         .respond_with(ResponseTemplate::new(404))
+        .expect(1)
         .mount(server)
         .await;
     Mock::given(method("GET"))
         .and(path("/organizations/e2e/clients/web1"))
         .respond_with(ResponseTemplate::new(404))
+        .expect(1)
         .mount(server)
         .await;
 }
@@ -142,13 +144,24 @@ async fn creates_the_client_and_node_then_bootstraps_over_ssh() {
             "web",
             "-j",
             r#"{"tier":"web"}"#,
+            "-G",
+            "bastion",
+            "-p",
+            "2222",
+            "-i",
+            "/keys/id",
+            "-A",
         ])
         .output()
         .unwrap();
 
-    assert!(output.status.success());
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "status={:?}\nstdout={stdout}\nstderr={stderr}",
+        output.status
+    );
     assert!(stdout.contains("Bootstrapped web1"), "{stdout}");
     assert!(!stdout.contains("DATA-BAG-SECRET"), "{stdout}");
     assert!(!stderr.contains("DATA-BAG-SECRET"), "{stderr}");
@@ -158,6 +171,10 @@ async fn creates_the_client_and_node_then_bootstraps_over_ssh() {
     let argv = std::fs::read_to_string(&env.log).unwrap();
     assert!(argv.contains("alice@web1"), "{argv}");
     assert!(argv.contains("sudo -n sh -s"), "{argv}");
+    assert!(argv.contains("-J bastion"), "{argv}");
+    assert!(argv.contains("-p 2222"), "{argv}");
+    assert!(argv.contains("-i /keys/id"), "{argv}");
+    assert!(argv.contains("-A"), "{argv}");
 
     let raw_stdin = std::fs::read_to_string(&env.stdin).unwrap();
     assert!(
@@ -237,6 +254,84 @@ async fn declining_the_client_keeps_both_objects() {
     drop(client);
     server.verify().await;
     assert!(!env.log.exists());
+}
+
+#[tokio::test]
+async fn json_attributes_run_list_is_used_when_no_flag_is_given() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = MockServer::start().await;
+    let env = setup(dir.path(), &format!("{}/organizations/e2e", server.uri()));
+    mount_absent(&server).await;
+    Mock::given(method("POST"))
+        .and(path("/organizations/e2e/clients"))
+        .and(body_json(json!({"name": "web1", "create_key": true})))
+        .respond_with(ResponseTemplate::new(201).set_body_json(json!({"private_key": KEY_PEM})))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/organizations/e2e/nodes"))
+        .and(header("X-Ops-UserId", "web1"))
+        .and(body_json(json!({
+            "name": "web1",
+            "run_list": ["role[from-json]"],
+            "normal": {}
+        })))
+        .respond_with(ResponseTemplate::new(201).set_body_json(json!({})))
+        .mount(&server)
+        .await;
+
+    mwc(&env)
+        .args([
+            "-c",
+            env.config.to_str().unwrap(),
+            "bootstrap",
+            "web1",
+            "-N",
+            "web1",
+            "-j",
+            r#"{"run_list":["role[from-json]"]}"#,
+        ])
+        .assert()
+        .code(0);
+}
+
+#[tokio::test]
+async fn a_failed_node_creation_deletes_the_new_client() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = MockServer::start().await;
+    let env = setup(dir.path(), &format!("{}/organizations/e2e", server.uri()));
+    mount_absent(&server).await;
+    Mock::given(method("POST"))
+        .and(path("/organizations/e2e/clients"))
+        .and(body_json(json!({"name": "web1", "create_key": true})))
+        .respond_with(ResponseTemplate::new(201).set_body_json(json!({"private_key": KEY_PEM})))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/organizations/e2e/nodes"))
+        .respond_with(ResponseTemplate::new(500).set_body_string("boom"))
+        .mount(&server)
+        .await;
+    Mock::given(method("DELETE"))
+        .and(path("/organizations/e2e/clients/web1"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    mwc(&env)
+        .args([
+            "-c",
+            env.config.to_str().unwrap(),
+            "bootstrap",
+            "web1",
+            "-N",
+            "web1",
+        ])
+        .assert()
+        .code(1);
+
+    server.verify().await;
 }
 
 #[tokio::test]

@@ -92,7 +92,14 @@ pub fn run_with(binary: &str, argv: &[String], script: &[u8]) -> Result<i32, Boo
         binary: binary.to_string(),
         message: error.to_string(),
     })?;
+    let code = status.code().unwrap_or(1);
 
-    write_result?;
-    Ok(status.code().unwrap_or(1))
+    // The child's exit status is the authority: a remote failure (for example
+    // sudo without a password) can close stdin before the whole script was
+    // written, and that is not a local transport error.
+    match write_result {
+        Ok(()) => Ok(code),
+        Err(_) if code != 0 => Ok(code),
+        Err(error) => Err(error),
+    }
 }

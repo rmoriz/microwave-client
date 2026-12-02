@@ -64,3 +64,22 @@ fn sends_the_script_on_stdin_and_returns_the_remote_status() {
     assert_eq!(code, 7);
     assert_eq!(std::fs::read(&stdin).unwrap(), b"hello");
 }
+
+#[cfg(unix)]
+#[test]
+fn a_child_that_exits_without_reading_stdin_still_wins() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("ssh");
+    std::fs::write(&script, "#!/bin/sh\nexit 7\n").unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let code = run_with(
+        script.to_str().unwrap(),
+        &["-T".to_string()],
+        &vec![b'x'; 128 * 1024],
+    )
+    .unwrap();
+    assert_eq!(code, 7);
+}

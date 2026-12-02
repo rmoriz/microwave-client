@@ -153,6 +153,72 @@ fn the_identity_guard_is_rendered_only_without_yes() {
     assert!(!unguarded.contains("rerun with -y"));
 }
 
+#[test]
+fn keeps_a_run_list_that_came_from_the_attributes() {
+    let mut opts = options();
+    opts.run_list.clear();
+    opts.attributes
+        .insert("run_list".into(), json!(["role[from-json]"]));
+
+    let script = render_script(&opts).unwrap();
+    let first_boot: Value =
+        serde_json::from_slice(&payload(&script, "/etc/cinc/first-boot.json")).unwrap();
+    assert_eq!(first_boot["run_list"], json!(["role[from-json]"]));
+}
+
+#[test]
+fn redacts_the_key_and_secret_in_debug_output() {
+    let mut opts = options();
+    opts.secret = Some(b"super-secret".to_vec());
+    let rendered = format!("{opts:?}");
+    assert!(!rendered.contains("PEM"), "{rendered}");
+    assert!(!rendered.contains("super-secret"), "{rendered}");
+    assert!(rendered.contains("<redacted>"), "{rendered}");
+}
+
+#[test]
+fn makes_the_cinc_config_directory_readable() {
+    let script = render_script(&options()).unwrap();
+    assert!(script.contains("chmod 755 /etc/cinc"), "{script}");
+}
+
+#[cfg(unix)]
+#[test]
+fn missing_base64_fails_with_a_named_error() {
+    use std::os::unix::fs::symlink;
+    use std::process::Command;
+
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    for tool in ["mktemp", "mkdir", "rm"] {
+        let found = Command::new("/bin/sh")
+            .arg("-c")
+            .arg(format!("command -v {tool}"))
+            .output()
+            .unwrap();
+        let path = String::from_utf8(found.stdout).unwrap().trim().to_string();
+        symlink(path, bin.join(tool)).unwrap();
+    }
+
+    let mut opts = options();
+    opts.guard_identity = false;
+    let script = render_script(&opts)
+        .unwrap()
+        .replace("/etc/cinc", dir.path().join("cinc").to_str().unwrap());
+    let output = Command::new("/bin/sh")
+        .arg("-c")
+        .arg(&script)
+        .env("PATH", &bin)
+        .env("HOME", dir.path())
+        .output()
+        .unwrap();
+
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("base64 is required"), "{stderr}");
+}
+
 #[cfg(unix)]
 #[test]
 fn rendered_script_is_valid_posix_sh() {
