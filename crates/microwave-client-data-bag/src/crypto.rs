@@ -6,15 +6,139 @@ use aes_gcm::{Aes256Gcm, KeyInit, Nonce, Tag};
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 use cbc::cipher::block_padding::Pkcs7;
-use cbc::cipher::{BlockDecryptMut, KeyIvInit};
+use cbc::cipher::{BlockDecryptMut, BlockEncryptMut, KeyIvInit};
 use hmac::{Hmac, Mac};
-use serde_json::{Map, Value};
+use rand::RngCore;
+use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
 use super::envelope::{item_state, ItemState};
 use super::{DataBagError, Secret};
 
 type HmacSha256 = Hmac<Sha256>;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EncryptVersion {
+    V1,
+    V2,
+    V3,
+}
+
+impl TryFrom<u64> for EncryptVersion {
+    type Error = DataBagError;
+
+    fn try_from(version: u64) -> Result<Self, Self::Error> {
+        match version {
+            1 => Ok(Self::V1),
+            2 => Ok(Self::V2),
+            3 => Ok(Self::V3),
+            other => Err(DataBagError::UnsupportedVersion(other)),
+        }
+    }
+}
+
+impl From<EncryptVersion> for u64 {
+    fn from(version: EncryptVersion) -> Self {
+        match version {
+            EncryptVersion::V1 => 1,
+            EncryptVersion::V2 => 2,
+            EncryptVersion::V3 => 3,
+        }
+    }
+}
+
+/// Encrypt every non-`id` value of a plaintext item.
+pub fn encrypt_item(
+    item: &Map<String, Value>,
+    secret: &Secret,
+    version: EncryptVersion,
+) -> Result<Map<String, Value>, DataBagError> {
+    match item_state(item) {
+        ItemState::Encrypted => return Err(DataBagError::AlreadyEncrypted),
+        ItemState::Mixed => return Err(DataBagError::MixedItem),
+        ItemState::Plain => {}
+    }
+    let mut encrypted = Map::new();
+    for (key, value) in item {
+        if key == "id" {
+            encrypted.insert(key.clone(), value.clone());
+        } else {
+            encrypted.insert(key.clone(), encrypt_value(value, secret, version)?);
+        }
+    }
+    Ok(encrypted)
+}
+
+/// Encrypt one value into a Chef envelope with a fresh IV/nonce.
+pub fn encrypt_value(
+    value: &Value,
+    secret: &Secret,
+    version: EncryptVersion,
+) -> Result<Value, DataBagError> {
+    let length = match version {
+        EncryptVersion::V1 | EncryptVersion::V2 => 16,
+        EncryptVersion::V3 => 12,
+    };
+    let mut iv = vec![0u8; length];
+    rand::rngs::OsRng.fill_bytes(&mut iv);
+    encrypt_value_with_iv(value, secret, version, &iv)
+}
+
+fn encrypt_value_with_iv(
+    value: &Value,
+    secret: &Secret,
+    version: EncryptVersion,
+    iv: &[u8],
+) -> Result<Value, DataBagError> {
+    let plaintext = serde_json::to_vec(&json!({ "json_wrapper": value }))
+        .map_err(|error| DataBagError::Encrypt(error.to_string()))?;
+    match version {
+        EncryptVersion::V1 | EncryptVersion::V2 => {
+            let key = aes_key(secret);
+            let cipher_iv = iv;
+            let ciphertext = cbc::Encryptor::<Aes256>::new_from_slices(&key, cipher_iv)
+                .map_err(|error| DataBagError::Encrypt(error.to_string()))?
+                .encrypt_padded_vec_mut::<Pkcs7>(&plaintext);
+            let encoded = STANDARD.encode(&ciphertext);
+            let mut envelope = json!({
+                "encrypted_data": encoded,
+                "iv": STANDARD.encode(cipher_iv),
+                "version": u64::from(version),
+                "cipher": "aes-256-cbc",
+            });
+            if version == EncryptVersion::V2 {
+                envelope["hmac"] = json!(STANDARD.encode(hmac(secret, encoded.as_bytes())));
+            }
+            Ok(envelope)
+        }
+        EncryptVersion::V3 => {
+            if iv.len() != 12 {
+                return Err(DataBagError::Encrypt("GCM nonce must be 12 bytes".into()));
+            }
+            let key = aes_key(secret);
+            let cipher = Aes256Gcm::new_from_slice(&key)
+                .map_err(|error| DataBagError::Encrypt(error.to_string()))?;
+            let mut buffer = plaintext;
+            let tag = cipher
+                .encrypt_in_place_detached(Nonce::from_slice(iv), b"", &mut buffer)
+                .map_err(|error| DataBagError::Encrypt(error.to_string()))?;
+            Ok(json!({
+                "encrypted_data": STANDARD.encode(&buffer),
+                "iv": STANDARD.encode(iv),
+                "auth_tag": STANDARD.encode(tag.as_slice()),
+                "version": 3,
+                "cipher": "aes-256-gcm",
+            }))
+        }
+    }
+}
+
+fn hmac(secret: &Secret, message: &[u8]) -> [u8; 32] {
+    let mut mac = <HmacSha256 as Mac>::new_from_slice(secret.bytes())
+        .expect("HMAC accepts keys of any length");
+    mac.update(message);
+    mac.finalize().into_bytes().into()
+}
 
 /// Decrypt every non-`id` value of an encrypted item.
 pub fn decrypt_item(
@@ -141,4 +265,36 @@ fn decode_b64(text: &str) -> Result<Vec<u8>, DataBagError> {
     STANDARD
         .decode(cleaned)
         .map_err(|error| DataBagError::InvalidEnvelope(format!("invalid base64: {error}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn v3_fixed_nonce_matches_the_chef_fixture() {
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/encrypted-data-bags");
+        let fixture: Value = serde_json::from_str(
+            &std::fs::read_to_string(root.join("v3-fixed.json")).unwrap(),
+        )
+        .unwrap();
+        let expected = fixture["value"].as_object().unwrap();
+        let secret = Secret::from_file(&root.join("secret-short.txt")).unwrap();
+
+        let actual = encrypt_value_with_iv(
+            &json!("hello"),
+            &secret,
+            EncryptVersion::V3,
+            b"0123456789ab",
+        )
+        .unwrap();
+        let actual = actual.as_object().unwrap();
+
+        for field in ["encrypted_data", "iv", "auth_tag"] {
+            let actual = decode_b64(actual[field].as_str().unwrap()).unwrap();
+            let expected = decode_b64(expected[field].as_str().unwrap()).unwrap();
+            assert_eq!(actual, expected, "{field}");
+        }
+    }
 }
