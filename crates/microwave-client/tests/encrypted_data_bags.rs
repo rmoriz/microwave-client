@@ -51,6 +51,17 @@ fn v2_item() -> Value {
     serde_json::from_str(V2_ITEM).unwrap()
 }
 
+fn editor_script(dir: &Path, name: &str, body: &str) -> PathBuf {
+    let path = dir.join(name);
+    std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    path
+}
+
 async fn encrypted_item_mock(server: &MockServer) {
     Mock::given(method("GET"))
         .and(path("/organizations/e2e/data/secrets/passwords"))
@@ -101,6 +112,89 @@ async fn show_without_a_secret_displays_the_raw_item() {
                 .and(predicate::str::contains("hello world").not()),
         )
         .stderr(predicate::str::contains("no secret provided"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn create_an_item_in_an_existing_bag_and_encrypt_it() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/organizations/e2e/data/secrets"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"passwords": "x"})))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/organizations/e2e/data/secrets"))
+        .respond_with(ResponseTemplate::new(201).set_body_json(json!({})))
+        .mount(&server)
+        .await;
+    let dir = tempfile::tempdir().unwrap();
+    let (home, key) = setup(dir.path());
+    let editor = editor_script(
+        dir.path(),
+        "item.sh",
+        "printf '{\"id\":\"passwords\",\"value\":\"secret\"}' > \"$1\"",
+    );
+
+    mwc(&server, &home, &key)
+        .env("EDITOR", &editor)
+        .args([
+            "data",
+            "bag",
+            "create",
+            "secrets",
+            "passwords",
+            "--secret-file",
+            fixture("secret-short.txt").to_str().unwrap(),
+        ])
+        .assert()
+        .code(0)
+        .stdout(predicate::str::contains(
+            "Created data_bag_item[passwords]",
+        ));
+
+    let requests = server.received_requests().await.unwrap();
+    let post = requests
+        .iter()
+        .find(|request| request.method.as_str() == "POST")
+        .unwrap();
+    let body: Value = serde_json::from_slice(&post.body).unwrap();
+    assert_eq!(body["id"], json!("passwords"));
+    assert_eq!(body["value"]["version"], json!(3));
+    assert_eq!(body["value"]["cipher"], json!("aes-256-gcm"));
+    assert!(!body.to_string().contains("\"secret\""), "{body}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn create_bag_without_an_item_ignores_the_missing_secret() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/organizations/e2e/data/secrets"))
+        .respond_with(ResponseTemplate::new(404))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/organizations/e2e/data"))
+        .respond_with(ResponseTemplate::new(201).set_body_json(json!({})))
+        .mount(&server)
+        .await;
+    let dir = tempfile::tempdir().unwrap();
+    let (home, key) = setup(dir.path());
+    let config = dir.path().join("knife.rb");
+    std::fs::write(&config, "knife[:secret_file] = \"/nonexistent/mwc-secret\"\n").unwrap();
+
+    mwc(&server, &home, &key)
+        .args([
+            "-c",
+            config.to_str().unwrap(),
+            "data",
+            "bag",
+            "create",
+            "secrets",
+            "--encrypt",
+        ])
+        .assert()
+        .code(0)
+        .stdout(predicate::str::contains("Created data_bag[secrets]"));
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -7,11 +7,13 @@ use serde_json::{json, Value};
 
 use crate::commands::edit;
 use crate::commands::object_file;
-use crate::commands::{emit, list_map, CliError, Session};
+use crate::commands::{emit, list_map, print_value, CliError, Session};
+use crate::editor::{self, EditOptions};
 use microwave_client_api::url::object_path;
+use microwave_client_api::ApiError;
 use microwave_client_config::Config;
 use microwave_client_data_bag::{
-    decrypt_item, item_state, EncryptVersion, ItemState, Secret,
+    decrypt_item, encrypt_item, item_state, EncryptVersion, ItemState, Secret,
 };
 
 #[derive(Debug, Clone, Default, Args)]
@@ -150,6 +152,10 @@ pub struct ShowArgs {
 #[derive(Debug, Args)]
 pub struct CreateArgs {
     pub bag: String,
+    pub item: Option<String>,
+
+    #[command(flatten)]
+    pub secret: SecretArgs,
 }
 
 #[derive(Debug, Args)]
@@ -221,7 +227,7 @@ pub async fn run(session: &Session, command: DataCommand) -> Result<(), CliError
         DataCommand::Bag(args) => match args.command {
             DataBagCommand::List(args) => list_map(session, "data", args.with_uri).await,
             DataBagCommand::Show(args) => show(session, args).await,
-            DataBagCommand::Create(args) => create(session, &args.bag).await,
+            DataBagCommand::Create(args) => create(session, &args).await,
             DataBagCommand::Edit(args) => edit::edit_data_bag(session, &args.bag, &args.item).await,
             DataBagCommand::Delete(args) => delete(session, &args.bag, args.item.as_deref()).await,
             DataBagCommand::From(args) => match args.command {
@@ -268,13 +274,56 @@ async fn show(session: &Session, args: ShowArgs) -> Result<(), CliError> {
     emit(session, &display, summary)
 }
 
-async fn create(session: &Session, bag: &str) -> Result<(), CliError> {
-    session
-        .api()
-        .await?
-        .post_json("data", &json!({ "name": bag }))
-        .await?;
-    println!("Created data_bag[{bag}]");
+async fn create(session: &Session, args: &CreateArgs) -> Result<(), CliError> {
+    let bag = &args.bag;
+    let bag_path = object_path(&["data", bag]);
+    let api = session.api().await?;
+    match api.get_json(&bag_path).await {
+        Ok(_) => println!("Data bag {bag} already exists"),
+        Err(ApiError::Server { status: 404, .. }) => {
+            api.post_json("data", &json!({ "name": bag })).await?;
+            println!("Created data_bag[{bag}]");
+        }
+        Err(error) => return Err(error.into()),
+    }
+
+    let Some(item) = &args.item else {
+        return Ok(());
+    };
+    let outcome = editor::edit(
+        &json!({ "id": item }),
+        &EditOptions {
+            editor: session.ui.editor.clone(),
+            disable_editing: session.ui.disable_editing,
+            abort_on_disable: false,
+        },
+    )?;
+    let source = resolve_source(&session.config, &args.secret)?;
+    let encryption_requested = args.secret.encrypt || source.is_cli();
+    let value = if encryption_requested {
+        let secret = source.load()?.ok_or_else(|| {
+            CliError::Message(
+                "No secret or secret_file specified in config, unable to encrypt item."
+                    .to_string(),
+            )
+        })?;
+        let values = outcome.value.as_object().ok_or_else(|| {
+            CliError::Message("data bag item must be a JSON object".to_string())
+        })?;
+        Value::Object(encrypt_item(
+            values,
+            &secret,
+            encrypt_version(&session.config)?,
+        )?)
+    } else {
+        outcome.value
+    };
+
+    api.post_json(&bag_path, &value).await?;
+    println!("Created data_bag_item[{item}]");
+    if session.ui.print_after {
+        print_value(session, &value)?;
+    }
     Ok(())
 }
 
