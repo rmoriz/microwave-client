@@ -7,8 +7,8 @@ use clap::{Args, Subcommand};
 
 use crate::commands::{CliError, Session};
 use microwave_client_bastion::{
-    self, chef_host, exit_args, master_running, probe_status, read_state, remove_state, run_ssh,
-    start_tunnel, BastionError, Settings, MAX_TIMEOUT,
+    self, active_port, chef_host, ensure_tunnel, exit_args, probe_status, read_state, remove_state,
+    run_ssh, BastionError, Settings, MAX_TIMEOUT,
 };
 
 #[derive(Debug, Args)]
@@ -46,11 +46,20 @@ fn fail(error: BastionError) -> CliError {
     CliError::Message(error.to_string())
 }
 
-fn print_info(settings: &Settings, session: &Session, header: &str, timeout: Option<u64>) {
+fn print_info(
+    settings: &Settings,
+    session: &Session,
+    header: &str,
+    timeout: Option<u64>,
+    port: Option<u16>,
+) {
     println!("{header}");
     println!("  * Bastion host: {}", settings.target());
     println!("  *    Chef host: {}", chef_host(&session.config));
-    println!("  *   Local port: {}", settings.local_port);
+    match port.or(settings.preferred_port) {
+        Some(port) => println!("  *   Local port: {port}"),
+        None => println!("  *   Local port: auto"),
+    }
     if let Some(timeout) = timeout {
         println!("  *      Timeout: {timeout} seconds");
     }
@@ -68,14 +77,12 @@ async fn start(session: &Session, args: StartArgs) -> Result<(), CliError> {
     let settings = settings(session)?;
     let timeout = args.timeout.clamp(1, MAX_TIMEOUT);
 
-    if master_running(&settings) {
-        println!(
-            "WARN: A tunnel on port {} is running; restarting it",
-            settings.local_port
-        );
-        let _ = run_ssh(&exit_args(&settings), true);
+    if let Some(port) = active_port(&settings) {
+        println!("WARN: A tunnel on port {port} is running; restarting it");
+        let running = settings.with_port(port).map_err(fail)?;
+        let _ = run_ssh(&exit_args(&running), true);
         remove_state(&settings.home);
-        let _ = std::fs::remove_file(&settings.control_path);
+        let _ = std::fs::remove_file(&running.control_path);
     }
 
     print_info(
@@ -83,53 +90,68 @@ async fn start(session: &Session, args: StartArgs) -> Result<(), CliError> {
         session,
         "Creating a tunnel to Chef server:",
         Some(timeout),
+        None,
     );
     if let Some(network) = &settings.network {
         println!("Please make sure to use your {network} token");
     }
 
-    start_tunnel(&settings, timeout).await.map_err(fail)?;
-    println!(
-        "OK:   Successfully started proxy on port {}",
-        settings.local_port
-    );
+    let state = ensure_tunnel(&settings, timeout).await.map_err(fail)?;
+    if let Some(preferred) = settings.preferred_port {
+        if preferred != state.port {
+            println!(
+                "WARN: Port {preferred} is in use; using port {} instead",
+                state.port
+            );
+        }
+    }
+    println!("OK:   Successfully started proxy on port {}", state.port);
     Ok(())
 }
 
 async fn status(session: &Session) -> Result<(), CliError> {
     let settings = settings(session)?;
-    if !master_running(&settings) {
-        return Err(fail(BastionError::NotRunning(settings.local_port)));
-    }
+    let Some(port) = active_port(&settings) else {
+        return Err(fail(BastionError::NotRunning(
+            settings.preferred_or_default(),
+        )));
+    };
 
-    let address = SocketAddr::from(([127, 0, 0, 1], settings.local_port));
+    let address = SocketAddr::from(([127, 0, 0, 1], port));
     TcpStream::connect_timeout(&address, Duration::from_secs(2)).map_err(|error| {
         fail(BastionError::ProxyUnreachable {
-            port: settings.local_port,
+            port,
             message: error.to_string(),
         })
     })?;
 
-    probe_status(&session.config, settings.local_port)
-        .await
-        .map_err(fail)?;
+    probe_status(&session.config, port).await.map_err(fail)?;
 
-    print_info(&settings, session, "Found an established tunnel:", None);
+    print_info(
+        &settings,
+        session,
+        "Found an established tunnel:",
+        None,
+        Some(port),
+    );
     println!("OK:   The tunnel is up and running");
     Ok(())
 }
 
 async fn stop(session: &Session) -> Result<(), CliError> {
     let settings = settings(session)?;
-    if !master_running(&settings) {
-        return Err(fail(BastionError::NotRunning(settings.local_port)));
-    }
-    let status = run_ssh(&exit_args(&settings), true).map_err(fail)?;
+    let Some(port) = active_port(&settings) else {
+        return Err(fail(BastionError::NotRunning(
+            settings.preferred_or_default(),
+        )));
+    };
+    let running = settings.with_port(port).map_err(fail)?;
+    let status = run_ssh(&exit_args(&running), true).map_err(fail)?;
     if !status.success() {
         return Err(fail(BastionError::StopFailed(status.code().unwrap_or(1))));
     }
     remove_state(&settings.home);
-    let _ = std::fs::remove_file(&settings.control_path);
+    let _ = std::fs::remove_file(&running.control_path);
     println!("OK:   Tunnel closed, you're safe now");
     Ok(())
 }

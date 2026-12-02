@@ -63,37 +63,37 @@ impl Session {
     }
 
     async fn build_api(&self, config: &Config) -> Result<ApiClient, CliError> {
-        let bastion_configured = self
-            .config
-            .knife
-            .get("bastion_host")
-            .and_then(Value::as_str)
-            .is_some_and(|host| !host.trim().is_empty());
-        let proxy = if bastion_configured {
-            let port = microwave_client_bastion::local_port(&self.config)
-                .map_err(|error| CliError::Message(error.to_string()))?;
-            Some(format!("socks5h://127.0.0.1:{port}"))
-        } else {
-            None
-        };
-
-        if microwave_client_bastion::auto_start_enabled(&self.config) {
-            if let Some(settings) = microwave_client_bastion::Settings::from_config(&self.config)
-                .map_err(|error| CliError::Message(error.to_string()))?
-            {
-                if !microwave_client_bastion::master_running(&settings) {
-                    let timeout = microwave_client_bastion::configured_timeout(&self.config);
-                    eprintln!(
-                        "Starting bastion tunnel to {} on port {} (timeout {timeout}s)",
-                        settings.target(),
-                        settings.local_port
-                    );
-                    microwave_client_bastion::start_tunnel(&settings, timeout)
+        let settings = microwave_client_bastion::Settings::from_config(config)
+            .map_err(|error| CliError::Message(error.to_string()))?;
+        let proxy = match settings {
+            None => None,
+            Some(settings) => {
+                let active = microwave_client_bastion::active_port(&settings);
+                let mut port = active.unwrap_or_else(|| settings.preferred_or_default());
+                if microwave_client_bastion::auto_start_enabled(config) {
+                    let timeout = microwave_client_bastion::configured_timeout(config);
+                    if active.is_none() {
+                        eprintln!(
+                            "Starting bastion tunnel to {} (timeout {timeout}s)",
+                            settings.target()
+                        );
+                    }
+                    let state = microwave_client_bastion::ensure_tunnel(&settings, timeout)
                         .await
                         .map_err(|error| CliError::Message(error.to_string()))?;
+                    if let Some(preferred) = settings.preferred_port {
+                        if preferred != state.port {
+                            eprintln!(
+                                "Port {preferred} is in use; using port {} instead",
+                                state.port
+                            );
+                        }
+                    }
+                    port = state.port;
                 }
+                Some(format!("socks5h://127.0.0.1:{port}"))
             }
-        }
+        };
         ApiClient::new(config, self.ui.verbosity, proxy).map_err(CliError::from)
     }
 

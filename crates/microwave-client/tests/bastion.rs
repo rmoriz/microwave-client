@@ -22,13 +22,24 @@ struct Env {
 }
 
 fn setup(dir: &Path, port: u16, server_url: &str) -> Env {
+    setup_config(dir, Some(port), server_url)
+}
+
+fn setup_without_port(dir: &Path, server_url: &str) -> Env {
+    setup_config(dir, None, server_url)
+}
+
+fn setup_config(dir: &Path, port: Option<u16>, server_url: &str) -> Env {
     let home = dir.join("home");
     std::fs::create_dir_all(&home).unwrap();
     let config = dir.join("knife.rb");
+    let port_line = port
+        .map(|port| format!("knife[:bastion_local_port] = {port}\n"))
+        .unwrap_or_default();
     std::fs::write(
         &config,
         format!(
-            "chef_server_url {server_url:?}\nknife[:bastion_host] = \"bastion.example.net\"\nknife[:bastion_user] = \"alice\"\nknife[:bastion_local_port] = {port}\n"
+            "chef_server_url {server_url:?}\nknife[:bastion_host] = \"bastion.example.net\"\nknife[:bastion_user] = \"alice\"\n{port_line}"
         ),
     )
     .unwrap();
@@ -36,12 +47,14 @@ fn setup(dir: &Path, port: u16, server_url: &str) -> Env {
     let log = dir.join("ssh.log");
     let marker = dir.join("ssh.marker");
     let script = dir.join("ssh");
-    // Mimics OpenSSH: `-O check` only succeeds while the master is alive, and
-    // a master is never created on a control socket path that already exists
-    // ("ControlSocket ... already exists, disabling multiplexing").
+    // Mimics OpenSSH: `-O check` only succeeds while the master is alive, a
+    // master is never created on a control socket path that already exists
+    // ("ControlSocket ... already exists, disabling multiplexing"), and
+    // `ExitOnForwardFailure=yes` makes the start fail when the SOCKS port is
+    // already bound (signalled with MWC_TEST_BUSY_PORT).
     std::fs::write(
         &script,
-        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$MWC_TEST_SSH_LOG\"\ncase \"$*\" in\n  *\"-O check\"*) [ -f \"$MWC_TEST_SSH_MARKER\" ] && exit 0 || exit 1 ;;\n  *\"-O exit\"*) rm -f \"$MWC_TEST_SSH_MARKER\"; exit 0 ;;\nesac\nsock=\"\"\nprevious=\"\"\nfor argument in \"$@\"; do\n  [ \"$previous\" = \"-S\" ] && sock=\"$argument\"\n  previous=\"$argument\"\ndone\nif [ -n \"$sock\" ] && [ -e \"$sock\" ]; then\n  echo \"ControlSocket $sock already exists, disabling multiplexing\" >&2\n  exit 0\nfi\ntouch \"$MWC_TEST_SSH_MARKER\"\nexit 0\n",
+        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$MWC_TEST_SSH_LOG\"\ncase \"$*\" in\n  *\"-O check\"*) [ -f \"$MWC_TEST_SSH_MARKER\" ] && exit 0 || exit 1 ;;\n  *\"-O exit\"*) rm -f \"$MWC_TEST_SSH_MARKER\"; exit 0 ;;\nesac\nsock=\"\"\nport=\"\"\nprevious=\"\"\nfor argument in \"$@\"; do\n  [ \"$previous\" = \"-S\" ] && sock=\"$argument\"\n  [ \"$previous\" = \"-D\" ] && port=\"${argument##*:}\"\n  previous=\"$argument\"\ndone\nif [ -n \"${MWC_TEST_BUSY_PORT:-}\" ] && [ \"$port\" = \"$MWC_TEST_BUSY_PORT\" ]; then\n  echo \"bind [127.0.0.1]:$port: Address already in use\" >&2\n  exit 255\nfi\nif [ -n \"$sock\" ] && [ -e \"$sock\" ]; then\n  echo \"ControlSocket $sock already exists, disabling multiplexing\" >&2\n  exit 0\nfi\ntouch \"$MWC_TEST_SSH_MARKER\"\nexit 0\n",
     )
     .unwrap();
     #[cfg(unix)]
@@ -99,6 +112,103 @@ fn append_config(env: &Env, lines: &str) {
     let mut contents = std::fs::read_to_string(&env.config).unwrap();
     contents.push_str(lines);
     std::fs::write(&env.config, contents).unwrap();
+}
+
+fn state_port(env: &Env) -> u16 {
+    let text = std::fs::read_to_string(env.home.join(".chef/bastion.json")).unwrap();
+    let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+    value["port"].as_u64().unwrap() as u16
+}
+
+#[test]
+fn start_falls_back_to_an_ephemeral_port_when_the_configured_one_is_taken() {
+    // Something else (another tool, a leftover ssh) already owns the port.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let busy = listener.local_addr().unwrap().port();
+
+    let dir = tempfile::tempdir().unwrap();
+    let env = setup(dir.path(), busy, "https://chef.example/organizations/e2e");
+
+    mwc(&env)
+        .env("MWC_TEST_BUSY_PORT", busy.to_string())
+        .args(["-c", env.config.to_str().unwrap(), "bastion", "start"])
+        .assert()
+        .code(0)
+        .stdout(
+            predicate::str::contains(format!("Port {busy} is in use")).and(
+                predicate::str::contains("OK:   Successfully started proxy on port"),
+            ),
+        );
+
+    let used = state_port(&env);
+    assert_ne!(used, busy);
+    let log = ssh_log(&env);
+    assert!(log.contains(&format!("-D 127.0.0.1:{busy}")), "{log}");
+    assert!(log.contains(&format!("-D 127.0.0.1:{used}")), "{log}");
+    drop(listener);
+}
+
+#[test]
+fn start_uses_an_ephemeral_port_by_default() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = setup_without_port(dir.path(), "https://chef.example/organizations/e2e");
+
+    mwc(&env)
+        .args(["-c", env.config.to_str().unwrap(), "bastion", "start"])
+        .assert()
+        .code(0)
+        .stdout(
+            predicate::str::contains("Local port: auto").and(predicate::str::contains(
+                "OK:   Successfully started proxy on port",
+            )),
+        );
+
+    let used = state_port(&env);
+    assert_ne!(used, 0);
+    assert!(ssh_log(&env).contains(&format!("-D 127.0.0.1:{used}")));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn node_list_reuses_a_running_tunnel() {
+    let socks = start_socks5().await;
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/organizations/e2e/nodes"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "web1": "https://chef.example/nodes/web1"
+        })))
+        .mount(&server)
+        .await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let env = setup(
+        dir.path(),
+        socks.addr.port(),
+        &format!("{}/organizations/e2e", server.uri()),
+    );
+    let key = dir.path().join("pivotal.pem");
+    std::fs::write(&key, KEY_PEM).unwrap();
+
+    for _ in 0..2 {
+        mwc(&env)
+            .args([
+                "-c",
+                env.config.to_str().unwrap(),
+                "-u",
+                "pivotal",
+                "-k",
+                key.to_str().unwrap(),
+                "node",
+                "list",
+            ])
+            .assert()
+            .code(0)
+            .stdout("web1\n");
+    }
+
+    let log = ssh_log(&env);
+    assert_eq!(log.matches("-D 127.0.0.1:").count(), 1, "{log}");
+    assert_eq!(state_port(&env), socks.addr.port());
 }
 
 #[test]

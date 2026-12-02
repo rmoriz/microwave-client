@@ -51,7 +51,10 @@ pub struct Settings {
     pub host: String,
     pub user: String,
     pub network: Option<String>,
-    pub local_port: u16,
+    /// `knife[:bastion_local_port]`; `None` lets the OS choose a free port.
+    pub preferred_port: Option<u16>,
+    /// The port this instance points at (the preference, or a chosen one).
+    pub port: u16,
     pub control_path: PathBuf,
     pub home: PathBuf,
 }
@@ -90,15 +93,16 @@ impl Settings {
             .filter(|network| !network.is_empty())
             .map(str::to_string);
 
-        let local_port = local_port(config)?;
+        let local_port = configured_port(config)?;
         let home = home_dir();
-        let control_path = control_path(&home, local_port)?;
+        let control_path = control_path(&home, local_port.unwrap_or(DEFAULT_PORT))?;
 
         Ok(Some(Self {
             host,
             user,
             network,
-            local_port,
+            preferred_port: local_port,
+            port: local_port.unwrap_or(DEFAULT_PORT),
             control_path,
             home,
         }))
@@ -107,13 +111,28 @@ impl Settings {
     pub fn target(&self) -> String {
         format!("{}@{}", self.user, self.host)
     }
+
+    /// The configured port, or the historical default. Only used for display
+    /// and for the "no tunnel running" message.
+    pub fn preferred_or_default(&self) -> u16 {
+        self.preferred_port.unwrap_or(DEFAULT_PORT)
+    }
+
+    /// The same settings pointed at a concrete control socket.
+    pub fn with_port(&self, port: u16) -> Result<Self, BastionError> {
+        Ok(Self {
+            port,
+            control_path: control_path(&self.home, port)?,
+            ..self.clone()
+        })
+    }
 }
 
-/// The bastion SOCKS port, defaulting to 4443 when unset.
-pub fn local_port(config: &Config) -> Result<u16, BastionError> {
+/// The explicitly configured bastion SOCKS port, if any.
+pub fn configured_port(config: &Config) -> Result<Option<u16>, BastionError> {
     match config.knife.get("bastion_local_port") {
-        None => Ok(DEFAULT_PORT),
-        Some(value) => parse_port(value),
+        None => Ok(None),
+        Some(value) => parse_port(value).map(Some),
     }
 }
 
@@ -240,36 +259,115 @@ pub fn configured_timeout(config: &Config) -> u64 {
     seconds.clamp(1, MAX_TIMEOUT)
 }
 
-/// Start (or restart) the ControlMaster and record the tunnel state.
-pub async fn start_tunnel(settings: &Settings, timeout: u64) -> Result<State, BastionError> {
-    let timeout = timeout.clamp(1, MAX_TIMEOUT);
-    if master_running(settings) {
-        let _ = run_ssh(&exit_args(settings), true);
-        remove_state(&settings.home);
+/// The port of a live tunnel that mwc started for this host/user, if any.
+///
+/// The ControlMaster socket is the source of truth. The state file lets a
+/// second invocation find the ephemeral port the first one chose.
+pub fn active_port(settings: &Settings) -> Option<u16> {
+    if let Some(state) = read_state(&settings.home) {
+        if state.host == settings.host && state.user == settings.user {
+            if let Ok(candidate) = settings.with_port(state.port) {
+                if master_running(&candidate) {
+                    return Some(state.port);
+                }
+            }
+        }
     }
+    if master_running(settings) {
+        return Some(settings.preferred_or_default());
+    }
+    None
+}
+
+/// Reuse a live tunnel, or start one and record the port it ended up on.
+///
+/// A configured `bastion_local_port` is tried first. If starting there fails
+/// and the port is bound by someone else, an OS-assigned port is used instead;
+/// authentication and host-key failures are reported as they are.
+pub async fn ensure_tunnel(settings: &Settings, timeout: u64) -> Result<State, BastionError> {
+    let timeout = timeout.clamp(1, MAX_TIMEOUT);
+    if let Some(port) = active_port(settings) {
+        let state = read_state(&settings.home).filter(|state| {
+            state.port == port && state.host == settings.host && state.user == settings.user
+        });
+        return Ok(state.unwrap_or(State {
+            host: settings.host.clone(),
+            user: settings.user.clone(),
+            port,
+            started_at: now(),
+            expires_at: now(),
+        }));
+    }
+
+    if let Some(preferred) = settings.preferred_port {
+        match start_on(settings, preferred, timeout).await {
+            Ok(state) => return Ok(state),
+            Err(_) if port_in_use(preferred) => {
+                // Somebody else owns the configured port; use a free one.
+            }
+            Err(error) => return Err(error),
+        }
+    }
+
+    let mut last_error = None;
+    for _ in 0..3 {
+        let port = free_port()?;
+        match start_on(settings, port, timeout).await {
+            Ok(state) => return Ok(state),
+            Err(error) => {
+                let retry = port_in_use(port);
+                last_error = Some(error);
+                if !retry {
+                    break;
+                }
+            }
+        }
+    }
+    Err(last_error.unwrap_or(BastionError::NotReady))
+}
+
+async fn start_on(settings: &Settings, port: u16, timeout: u64) -> Result<State, BastionError> {
+    let target = settings.with_port(port)?;
 
     // A socket left behind by a master that died without cleanup makes OpenSSH
     // fall back to a plain forwarder ("already exists, disabling multiplexing"),
     // so a new master is never created and the tunnel never comes up.
-    let _ = std::fs::remove_file(&settings.control_path);
+    let _ = std::fs::remove_file(&target.control_path);
 
-    let status = run_ssh(&start_args(settings, timeout), false)?;
+    let status = run_ssh(&start_args(&target, timeout), false)?;
     if !status.success() {
         return Err(BastionError::StartFailed(status.code().unwrap_or(1)));
     }
 
-    let mut up = false;
     for _ in 0..40 {
-        if master_running(settings) {
-            up = true;
-            break;
+        if master_running(&target) {
+            return write_state(&target, timeout);
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    if !up {
-        return Err(BastionError::NotReady);
+    Err(BastionError::NotReady)
+}
+
+/// A free loopback port. The listener is dropped immediately, so this is a
+/// hint: `ssh` may still race another process for it, which the caller retries.
+pub fn free_port() -> Result<u16, BastionError> {
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0))
+        .map_err(|error| BastionError::State(format!("could not pick a local port: {error}")))?;
+    listener
+        .local_addr()
+        .map(|address| address.port())
+        .map_err(|error| BastionError::State(format!("could not pick a local port: {error}")))
+}
+
+/// Whether something (not necessarily mwc) is listening on the loopback port.
+pub fn port_in_use(port: u16) -> bool {
+    match std::net::TcpListener::bind(("127.0.0.1", port)) {
+        Ok(listener) => {
+            drop(listener);
+            false
+        }
+        Err(_) => true,
     }
-    write_state(settings, timeout)
 }
 
 pub fn start_args(settings: &Settings, timeout: u64) -> Vec<String> {
@@ -281,7 +379,7 @@ pub fn start_args(settings: &Settings, timeout: u64) -> Vec<String> {
         "-S".to_string(),
         settings.control_path.to_string_lossy().into_owned(),
         "-D".to_string(),
-        format!("127.0.0.1:{}", settings.local_port),
+        format!("127.0.0.1:{}", settings.port),
         "-o".to_string(),
         "ExitOnForwardFailure=yes".to_string(),
         settings.target(),
@@ -344,15 +442,19 @@ pub fn state_path(home: &Path) -> PathBuf {
     home.join(HOME_CONF_DIR).join("bastion.json")
 }
 
-pub fn write_state(settings: &Settings, timeout: u64) -> Result<State, BastionError> {
-    let now = SystemTime::now()
+fn now() -> u64 {
+    SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_secs())
-        .unwrap_or(0);
+        .unwrap_or(0)
+}
+
+pub fn write_state(settings: &Settings, timeout: u64) -> Result<State, BastionError> {
+    let now = now();
     let state = State {
         host: settings.host.clone(),
         user: settings.user.clone(),
-        port: settings.local_port,
+        port: settings.port,
         started_at: now,
         expires_at: now + timeout,
     };
@@ -368,6 +470,9 @@ pub fn write_state(settings: &Settings, timeout: u64) -> Result<State, BastionEr
         "expires_at": state.expires_at,
     }))
     .map_err(|error| BastionError::State(error.to_string()))?;
+    // Write next to the target and rename, so concurrent invocations never
+    // observe a half-written state file.
+    let temporary = path.with_file_name(format!(".bastion.json.{}.tmp", std::process::id()));
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
     #[cfg(unix)]
@@ -376,11 +481,22 @@ pub fn write_state(settings: &Settings, timeout: u64) -> Result<State, BastionEr
         options.mode(0o600);
     }
     use std::io::Write;
-    let mut file = options
-        .open(&path)
-        .map_err(|error| BastionError::State(format!("{}: {error}", path.display())))?;
-    file.write_all(&contents)
-        .map_err(|error| BastionError::State(format!("{}: {error}", path.display())))?;
+    let write = (|| -> std::io::Result<()> {
+        let mut file = options.open(&temporary)?;
+        file.write_all(&contents)?;
+        file.sync_all()
+    })();
+    if let Err(error) = write {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(BastionError::State(format!(
+            "{}: {error}",
+            temporary.display()
+        )));
+    }
+    if let Err(error) = std::fs::rename(&temporary, &path) {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(BastionError::State(format!("{}: {error}", path.display())));
+    }
     Ok(state)
 }
 
@@ -498,7 +614,8 @@ mod tests {
         assert_eq!(settings.host, "bastion.example.net");
         assert_eq!(settings.user, "alice");
         assert_eq!(settings.network.as_deref(), Some("corp"));
-        assert_eq!(settings.local_port, DEFAULT_PORT);
+        assert_eq!(settings.preferred_port, None);
+        assert_eq!(settings.preferred_or_default(), DEFAULT_PORT);
         assert!(settings
             .control_path
             .ends_with(format!("bastion-{DEFAULT_PORT}.sock")));
@@ -511,41 +628,65 @@ mod tests {
     }
 
     #[test]
-    fn port_accepts_numbers_and_numeric_strings() {
+    fn configured_port_is_optional_and_accepts_numbers_and_strings() {
+        assert_eq!(configured_port(&Config::default()).unwrap(), None);
+
         let numeric = config(&[
             ("bastion_host", json!("bastion")),
             ("bastion_user", json!("alice")),
             ("bastion_local_port", json!(5555)),
         ]);
+        assert_eq!(configured_port(&numeric).unwrap(), Some(5555));
         assert_eq!(
-            Settings::from_config(&numeric).unwrap().unwrap().local_port,
-            5555
+            Settings::from_config(&numeric)
+                .unwrap()
+                .unwrap()
+                .preferred_port,
+            Some(5555)
         );
 
-        let text = config(&[
-            ("bastion_host", json!("bastion")),
-            ("bastion_user", json!("alice")),
-            ("bastion_local_port", json!("6666")),
-        ]);
-        assert_eq!(
-            Settings::from_config(&text).unwrap().unwrap().local_port,
-            6666
-        );
+        let text = config(&[("bastion_local_port", json!("6666"))]);
+        assert_eq!(configured_port(&text).unwrap(), Some(6666));
 
         for invalid in [json!("abc"), json!(0), json!(70000)] {
-            let config = config(&[
-                ("bastion_host", json!("bastion")),
-                ("bastion_user", json!("alice")),
-                ("bastion_local_port", invalid.clone()),
-            ]);
+            let config = config(&[("bastion_local_port", invalid.clone())]);
             assert!(
-                matches!(
-                    Settings::from_config(&config),
-                    Err(BastionError::InvalidPort(_))
-                ),
+                matches!(configured_port(&config), Err(BastionError::InvalidPort(_))),
                 "{invalid}"
             );
         }
+    }
+
+    #[test]
+    fn with_port_derives_the_control_socket() {
+        let config = config(&[
+            ("bastion_host", json!("bastion")),
+            ("bastion_user", json!("alice")),
+        ]);
+        let settings = Settings::from_config(&config).unwrap().unwrap();
+        let other = settings.with_port(51234).unwrap();
+        assert!(other.control_path.ends_with("bastion-51234.sock"));
+        assert_ne!(other.control_path, settings.control_path);
+        assert_eq!(other.port, 51234);
+        assert_eq!(other.host, settings.host);
+        assert_eq!(other.user, settings.user);
+        assert_eq!(other.preferred_port, settings.preferred_port);
+    }
+
+    #[test]
+    fn free_port_is_bindable() {
+        let port = free_port().unwrap();
+        assert_ne!(port, 0);
+        std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
+    }
+
+    #[test]
+    fn port_in_use_detects_a_bound_port() {
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        assert!(port_in_use(port));
+        drop(listener);
+        assert!(!port_in_use(port));
     }
 
     #[test]
@@ -649,7 +790,7 @@ mod tests {
                 Err(BastionError::InvalidPort(_))
             ));
         }
-        assert_eq!(local_port(&Config::default()).unwrap(), DEFAULT_PORT);
+        assert_eq!(configured_port(&Config::default()).unwrap(), None);
     }
 
     fn fake_ssh(dir: &Path, body: &str) -> PathBuf {
@@ -683,7 +824,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn start_tunnel_reports_a_failed_ssh() {
+    async fn ensure_tunnel_reports_a_failed_ssh() {
         let _guard = ENV_LOCK.lock().await;
         let dir = tempfile::tempdir().unwrap();
         let ssh = fake_ssh(dir.path(), "exit 7");
@@ -695,16 +836,25 @@ mod tests {
         ]);
         let mut settings = Settings::from_config(&config).unwrap().unwrap();
         settings.home = dir.path().to_path_buf();
-        let error = start_tunnel(&settings, 1).await.unwrap_err();
+        let error = ensure_tunnel(&settings, 1).await.unwrap_err();
         assert!(matches!(error, BastionError::StartFailed(7)), "{error}");
         std::env::remove_var("MWC_SSH");
     }
 
     #[tokio::test]
-    async fn start_tunnel_writes_state_on_success() {
+    async fn ensure_tunnel_writes_state_on_success_and_reuses_it() {
         let _guard = ENV_LOCK.lock().await;
         let dir = tempfile::tempdir().unwrap();
-        let ssh = fake_ssh(dir.path(), "exit 0");
+        let marker = dir.path().join("marker");
+        let log = dir.path().join("log");
+        let ssh = fake_ssh(
+            dir.path(),
+            &format!(
+                "printf '%s\\n' \"$*\" >> {log:?}\ncase \"$*\" in\n  *\"-O check\"*) [ -f {marker:?} ] && exit 0 || exit 1 ;;\n  *\"-O exit\"*) rm -f {marker:?}; exit 0 ;;\nesac\ntouch {marker:?}\nexit 0",
+                log = log.display(),
+                marker = marker.display()
+            ),
+        );
         std::env::set_var("MWC_SSH", &ssh);
 
         let config = config(&[
@@ -713,9 +863,17 @@ mod tests {
         ]);
         let mut settings = Settings::from_config(&config).unwrap().unwrap();
         settings.home = dir.path().to_path_buf();
-        let state = start_tunnel(&settings, 60).await.unwrap();
+
+        let state = ensure_tunnel(&settings, 60).await.unwrap();
+        assert_ne!(state.port, 0);
         assert_eq!(state.host, "bastion");
-        assert!(read_state(dir.path()).is_some());
+        assert_eq!(read_state(dir.path()).unwrap().port, state.port);
+        assert_eq!(active_port(&settings), Some(state.port));
+
+        let reused = ensure_tunnel(&settings, 60).await.unwrap();
+        assert_eq!(reused.port, state.port);
+        let log = std::fs::read_to_string(&log).unwrap();
+        assert_eq!(log.matches("-D 127.0.0.1:").count(), 1, "{log}");
         std::env::remove_var("MWC_SSH");
     }
 

@@ -121,7 +121,7 @@ log_level = "warn"
 host       = "bastion.example.net"
 user       = "alice"
 network    = "corp"
-local_port = 4443
+local_port = 4443          # optional; defaults to a free port
 auto_start = true
 timeout    = 600
 
@@ -249,15 +249,19 @@ For servers reachable only through a jump host, configure the bastion in
 ```ruby
 knife[:bastion_host] = "bastion.example.net"
 knife[:bastion_user] = ENV["CHEF_USER"] || ENV["USER"]
-knife[:bastion_local_port] = 4443   # optional
+knife[:bastion_local_port] = 4443   # optional, defaults to a free port
 knife[:bastion_network] = "corp"    # optional, only a token reminder
 ```
 
 `mwc bastion start` opens an OpenSSH ControlMaster SOCKS proxy
 (`ssh -f -n -M -S /tmp/mwc-<uid>/bastion-<port>.sock -D 127.0.0.1:<port> … sleep
-<timeout>`), default 600 s, maximum 3600 s. While `bastion_host` is configured,
-every request (API, sandbox uploads/downs) is routed through
-`socks5h://127.0.0.1:<port>` automatically.
+<timeout>`), default 600 s, maximum 3600 s. Without `bastion_local_port` the
+OS picks a free port; a configured port is used when it is free and skipped
+(with a note) when something else already owns it. The port actually in use is
+recorded in `~/.chef/bastion.json`, so every `mwc` invocation — including
+concurrent ones in other terminals — reuses that tunnel instead of starting
+another. While `bastion_host` is configured, every request (API, sandbox
+uploads/downs) is routed through `socks5h://127.0.0.1:<port>` automatically.
 
 API commands **auto-start** the tunnel when it is not running, so
 `mwc node list` works without a separate `bastion start`. Auto-start uses
@@ -306,6 +310,9 @@ Requests use `X-Ops-Sign` protocol 1.3 only: SHA-256 with PKCS#1 v1.5
   bastion SOCKS proxy is the only route.
 - API commands auto-start a missing bastion tunnel (opt out with
   `knife[:bastion_auto_start] = false` or `MWC_BASTION_AUTO_START=0`).
+- The bastion SOCKS port is ephemeral unless `bastion_local_port` is set;
+  `~/.chef/bastion.json` records the port in use, so concurrent commands share
+  one tunnel and a configured port that is already taken is skipped.
 
 ## Exit codes
 
