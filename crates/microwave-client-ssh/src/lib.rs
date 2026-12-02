@@ -1,5 +1,7 @@
 //! Run one command on Chef nodes over OpenSSH.
 
+pub const DEFAULT_TIMEOUT: u64 = 120;
+
 pub mod command;
 pub mod error;
 pub mod host;

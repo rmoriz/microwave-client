@@ -17,8 +17,8 @@ pub mod recipe;
 pub mod role;
 pub mod run_list;
 pub mod search;
-pub mod ssl;
 pub mod ssh;
+pub mod ssl;
 pub mod status;
 pub mod tag;
 
