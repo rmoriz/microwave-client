@@ -199,6 +199,95 @@ async fn unsafe_manifest_paths_are_rejected() {
     assert!(error.contains("unsafe"), "{error}");
 }
 
+#[tokio::test]
+async fn a_manifest_without_files_is_an_error() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/organizations/e2e/cookbooks/nginx/1.0.0"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .mount(&server)
+        .await;
+    let dir = tempfile::tempdir().unwrap();
+    let error = run(
+        &client(&server),
+        "nginx",
+        Some("1.0.0".into()),
+        &options(dir.path().into()),
+    )
+    .await
+    .unwrap_err()
+    .to_string();
+    assert!(error.contains("has no files"), "{error}");
+}
+
+#[tokio::test]
+async fn a_manifest_entry_without_path_or_url_is_an_error() {
+    for entry in [
+        json!({"url": "http://example/file"}),
+        json!({"path": "file"}),
+    ] {
+        let server = MockServer::start().await;
+        manifest(&server, "1.0.0", json!([entry])).await;
+        let dir = tempfile::tempdir().unwrap();
+        let error = run(
+            &client(&server),
+            "nginx",
+            Some("1.0.0".into()),
+            &options(dir.path().into()),
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("manifest"), "{error}");
+    }
+}
+
+#[tokio::test]
+async fn root_files_are_used_when_all_files_is_absent() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/organizations/e2e/cookbooks/nginx/1.0.0"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "root_files": [{"path": "README.md", "url": format!("{}/files/readme", server.uri())}]
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/files/readme"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("readme"))
+        .mount(&server)
+        .await;
+    let dir = tempfile::tempdir().unwrap();
+    let destination = run(
+        &client(&server),
+        "nginx",
+        Some("1.0.0".into()),
+        &options(dir.path().into()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        std::fs::read(destination.join("README.md")).unwrap(),
+        b"readme"
+    );
+}
+
+#[tokio::test]
+async fn a_cookbook_without_versions_is_an_error() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/organizations/e2e/cookbooks/nginx"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"nginx": {"versions": []}})))
+        .mount(&server)
+        .await;
+    let dir = tempfile::tempdir().unwrap();
+    let error = run(&client(&server), "nginx", None, &options(dir.path().into()))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("no versions"), "{error}");
+}
+
 #[test]
 fn version_listing_and_directory_helpers() {
     let response = json!({"nginx": {"versions": [{"version": "1.0.0"}, {"version": "2.0.0"}]}});

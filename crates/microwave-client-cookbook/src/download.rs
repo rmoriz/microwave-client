@@ -203,3 +203,45 @@ fn safe_relative_path(path: &str) -> Option<PathBuf> {
 pub fn directory_exists(path: &Path) -> bool {
     path.exists()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn relative_manifest_paths_are_normalised_and_checked() {
+        assert_eq!(
+            safe_relative_path("recipes/default.rb"),
+            Some(PathBuf::from("recipes/default.rb"))
+        );
+        assert_eq!(
+            safe_relative_path("./recipes/./default.rb"),
+            Some(PathBuf::from("recipes/default.rb"))
+        );
+        for unsafe_path in ["/etc/passwd", "../escape", "a/../../b", ""] {
+            assert!(safe_relative_path(unsafe_path).is_none(), "{unsafe_path}");
+        }
+    }
+
+    #[test]
+    fn names_and_versions_reject_path_characters() {
+        for safe in ["nginx", "my-cookbook", "a_b", "1.0.0"] {
+            assert!(safe_component(safe), "{safe}");
+        }
+        for unsafe_value in ["", ".", "..", "a/b", "a\\b", "a b"] {
+            assert!(!safe_component(unsafe_value), "{unsafe_value}");
+        }
+    }
+
+    #[test]
+    fn versions_compare_numerically_with_padding() {
+        assert_eq!(parse_version("1.2.3"), [1, 2, 3]);
+        assert_eq!(parse_version("1"), [1, 0, 0]);
+        assert_eq!(parse_version("1.x"), [1, 0, 0]);
+        assert_eq!(parse_version("1.10.0"), [1, 10, 0]);
+        assert_eq!(
+            compare_versions("1.10.0", "1.9.0"),
+            std::cmp::Ordering::Greater
+        );
+    }
+}
