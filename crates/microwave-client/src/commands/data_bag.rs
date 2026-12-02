@@ -10,6 +10,125 @@ use crate::commands::object_file;
 use crate::commands::{emit, list_map, CliError, Session};
 use crate::model::data_bag::DataBagItem;
 use microwave_client_api::url::object_path;
+use microwave_client_config::Config;
+use microwave_client_data_bag::{EncryptVersion, Secret};
+
+#[derive(Debug, Clone, Default, Args)]
+pub struct SecretArgs {
+    /// The secret key used to encrypt or decrypt data bag values.
+    #[arg(long = "secret")]
+    pub secret: Option<String>,
+
+    /// A file containing the secret key.
+    #[arg(long = "secret-file")]
+    pub secret_file: Option<PathBuf>,
+
+    /// Encrypt data bag items using the configured secret.
+    #[arg(long = "encrypt")]
+    pub encrypt: bool,
+}
+
+#[derive(Debug)]
+pub(crate) enum SecretSource {
+    None,
+    CliLiteral(String),
+    CliFile(PathBuf),
+    ConfigLiteral(String),
+    ConfigFile(PathBuf),
+}
+
+impl SecretSource {
+    pub(crate) fn is_cli(&self) -> bool {
+        matches!(self, Self::CliLiteral(_) | Self::CliFile(_))
+    }
+
+    pub(crate) fn is_some(&self) -> bool {
+        !matches!(self, Self::None)
+    }
+
+    pub(crate) fn load(&self) -> Result<Option<Secret>, CliError> {
+        match self {
+            Self::None => Ok(None),
+            Self::CliLiteral(secret) | Self::ConfigLiteral(secret) => {
+                Ok(Some(Secret::from_literal(secret)?))
+            }
+            Self::CliFile(path) | Self::ConfigFile(path) => {
+                Ok(Some(Secret::from_file(path)?))
+            }
+        }
+    }
+}
+
+pub(crate) fn resolve_source(
+    config: &Config,
+    args: &SecretArgs,
+) -> Result<SecretSource, CliError> {
+    if args.secret.is_some() && args.secret_file.is_some() {
+        return Err(CliError::Message(
+            "Please specify only one of --secret, --secret-file".to_string(),
+        ));
+    }
+    if let Some(secret) = &args.secret {
+        return Ok(SecretSource::CliLiteral(secret.clone()));
+    }
+    if let Some(path) = &args.secret_file {
+        return Ok(SecretSource::CliFile(path.clone()));
+    }
+
+    let knife_secret = config.knife.get("secret").and_then(Value::as_str);
+    let knife_file = config.knife.get("secret_file").and_then(Value::as_str);
+    if knife_secret.is_some() && knife_file.is_some() {
+        return Err(CliError::Message(
+            "Please specify only one of 'secret' or 'secret_file' in your config file"
+                .to_string(),
+        ));
+    }
+    if let Some(secret) = knife_secret {
+        return Ok(SecretSource::ConfigLiteral(secret.to_string()));
+    }
+    if let Some(path) = knife_file {
+        return Ok(SecretSource::ConfigFile(PathBuf::from(path)));
+    }
+
+    let extra_secret = config.extra.get("secret").and_then(Value::as_str);
+    let extra_file = config.extra.get("secret_file").and_then(Value::as_str);
+    if extra_secret.is_some() && extra_file.is_some() {
+        return Err(CliError::Message(
+            "Please specify only one of 'secret' or 'secret_file' in your config file"
+                .to_string(),
+        ));
+    }
+    if let Some(secret) = extra_secret {
+        return Ok(SecretSource::ConfigLiteral(secret.to_string()));
+    }
+    if let Some(path) = extra_file {
+        return Ok(SecretSource::ConfigFile(PathBuf::from(path)));
+    }
+
+    Ok(SecretSource::None)
+}
+
+pub(crate) fn encrypt_version(config: &Config) -> Result<EncryptVersion, CliError> {
+    let Some(value) = config
+        .extra
+        .get("data_bag_encrypt_version")
+        .or_else(|| config.knife.get("data_bag_encrypt_version"))
+    else {
+        return Ok(EncryptVersion::V3);
+    };
+    let version = match value {
+        Value::Number(number) => number.as_u64(),
+        Value::String(text) => text.parse().ok(),
+        _ => None,
+    }
+    .and_then(|number| EncryptVersion::try_from(number).ok())
+    .ok_or_else(|| {
+        CliError::Message(format!(
+            "invalid data_bag_encrypt_version {value}; expected 1, 2 or 3"
+        ))
+    })?;
+    Ok(version)
+}
 
 #[derive(Debug, Args)]
 pub struct ListArgs {
@@ -179,6 +298,82 @@ async fn from_file(session: &Session, args: FromFileArgs) -> Result<(), CliError
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use microwave_client_data_bag::EncryptVersion;
+
+    fn config() -> Config {
+        Config::default()
+    }
+
+    #[test]
+    fn cli_secret_and_secret_file_conflict() {
+        let args = SecretArgs {
+            secret: Some("x".into()),
+            secret_file: Some("y".into()),
+            encrypt: false,
+        };
+        assert!(resolve_source(&config(), &args)
+            .unwrap_err()
+            .to_string()
+            .contains("only one"));
+    }
+
+    #[test]
+    fn config_secret_and_secret_file_conflict() {
+        let mut config = config();
+        config.knife.insert("secret".into(), serde_json::json!("x"));
+        config
+            .knife
+            .insert("secret_file".into(), serde_json::json!("y"));
+        let args = SecretArgs::default();
+        assert!(resolve_source(&config, &args)
+            .unwrap_err()
+            .to_string()
+            .contains("only one"));
+    }
+
+    #[test]
+    fn cli_wins_over_config() {
+        let mut config = config();
+        config
+            .knife
+            .insert("secret".into(), serde_json::json!("config"));
+        let args = SecretArgs {
+            secret: Some("cli".into()),
+            secret_file: None,
+            encrypt: false,
+        };
+        assert!(resolve_source(&config, &args).unwrap().is_cli());
+    }
+
+    #[test]
+    fn explicit_empty_literal_and_empty_file_fail() {
+        assert!(Secret::from_literal("").is_err());
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("empty");
+        std::fs::write(&path, b" \n\x00").unwrap();
+        assert!(Secret::from_file(&path).is_err());
+    }
+
+    #[test]
+    fn encrypt_version_defaults_to_three_and_rejects_other_values() {
+        assert_eq!(encrypt_version(&config()).unwrap(), EncryptVersion::V3);
+        let mut config = config();
+        config.knife.insert(
+            "data_bag_encrypt_version".into(),
+            serde_json::json!(2),
+        );
+        assert_eq!(encrypt_version(&config).unwrap(), EncryptVersion::V2);
+        config.knife.insert(
+            "data_bag_encrypt_version".into(),
+            serde_json::json!(4),
+        );
+        assert!(encrypt_version(&config).is_err());
+    }
 }
 
 fn collect_files(path: &Path) -> Result<Vec<PathBuf>, CliError> {

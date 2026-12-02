@@ -144,6 +144,8 @@ pub enum CliError {
     #[error("{0}")]
     Bootstrap(#[from] microwave_client_bootstrap::BootstrapError),
     #[error("{0}")]
+    DataBag(#[from] microwave_client_data_bag::DataBagError),
+    #[error("{0}")]
     Json(#[from] serde_json::Error),
     #[error("{0}")]
     Editor(#[from] crate::editor::EditorError),
