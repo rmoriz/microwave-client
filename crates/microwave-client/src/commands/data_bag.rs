@@ -5,7 +5,6 @@ use std::path::{Path, PathBuf};
 use clap::{Args, Subcommand};
 use serde_json::{json, Value};
 
-use crate::commands::edit;
 use crate::commands::object_file;
 use crate::commands::{emit, list_map, print_value, CliError, Session};
 use crate::editor::{self, EditOptions};
@@ -162,6 +161,9 @@ pub struct CreateArgs {
 pub struct EditArgs {
     pub bag: String,
     pub item: String,
+
+    #[command(flatten)]
+    pub secret: SecretArgs,
 }
 
 #[derive(Debug, Args)]
@@ -228,7 +230,7 @@ pub async fn run(session: &Session, command: DataCommand) -> Result<(), CliError
             DataBagCommand::List(args) => list_map(session, "data", args.with_uri).await,
             DataBagCommand::Show(args) => show(session, args).await,
             DataBagCommand::Create(args) => create(session, &args).await,
-            DataBagCommand::Edit(args) => edit::edit_data_bag(session, &args.bag, &args.item).await,
+            DataBagCommand::Edit(args) => edit_item(session, &args).await,
             DataBagCommand::Delete(args) => delete(session, &args.bag, args.item.as_deref()).await,
             DataBagCommand::From(args) => match args.command {
                 FromCommand::File(args) => from_file(session, args).await,
@@ -323,6 +325,77 @@ async fn create(session: &Session, args: &CreateArgs) -> Result<(), CliError> {
     println!("Created data_bag_item[{item}]");
     if session.ui.print_after {
         print_value(session, &value)?;
+    }
+    Ok(())
+}
+
+async fn edit_item(session: &Session, args: &EditArgs) -> Result<(), CliError> {
+    let path = object_path(&["data", &args.bag, &args.item]);
+    let api = session.api().await?;
+    let current = api.get_json(&path).await?;
+    let raw = current.as_object().ok_or_else(|| {
+        CliError::Message("data bag item must be a JSON object".to_string())
+    })?;
+    let state = item_state(raw);
+    if state == ItemState::Mixed {
+        return Err(CliError::Message(
+            "the data bag item mixes encrypted and plaintext values".to_string(),
+        ));
+    }
+    let encrypted = state == ItemState::Encrypted;
+    let source = resolve_source(&session.config, &args.secret)?;
+    let encryption_requested = args.secret.encrypt || source.is_cli();
+    let secret = if encrypted || encryption_requested {
+        let loaded = source.load()?;
+        Some(loaded.ok_or_else(|| {
+            CliError::Message(if encrypted {
+                "You cannot edit an encrypted data bag without providing the secret."
+                    .to_string()
+            } else {
+                "No secret or secret_file specified in config, unable to encrypt item."
+                    .to_string()
+            })
+        })?)
+    } else {
+        None
+    };
+
+    let editable = if encrypted {
+        Value::Object(decrypt_item(raw, secret.as_ref().unwrap())?)
+    } else {
+        current.clone()
+    };
+    let outcome = editor::edit(
+        &editable,
+        &EditOptions {
+            editor: session.ui.editor.clone(),
+            disable_editing: session.ui.disable_editing,
+            abort_on_disable: false,
+        },
+    )?;
+    let saved = match &secret {
+        Some(secret) => {
+            let values = outcome.value.as_object().ok_or_else(|| {
+                CliError::Message("data bag item must be a JSON object".to_string())
+            })?;
+            Value::Object(encrypt_item(
+                values,
+                secret,
+                encrypt_version(&session.config)?,
+            )?)
+        }
+        None => outcome.value.clone(),
+    };
+
+    if secret.is_some() {
+        eprintln!("Encrypting data bag using provided secret.");
+    } else {
+        eprintln!("Saving data bag unencrypted. To encrypt it, provide an appropriate secret.");
+    }
+    api.put_json(&path, &saved).await?;
+    println!("Saved data_bag_item[{}]", args.item);
+    if session.ui.print_after {
+        print_value(session, &outcome.value)?;
     }
     Ok(())
 }

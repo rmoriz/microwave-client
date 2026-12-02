@@ -33,6 +33,7 @@ fn mwc(server: &MockServer, home: &Path, key: &Path) -> Command {
     command
         .env("HOME", home)
         .current_dir(home)
+        .env_remove("EDITOR")
         .env_remove("CHEF_PROFILE")
         .env_remove("CHEF_CREDENTIALS_FILE")
         .env_remove("KNIFE_HOME")
@@ -195,6 +196,115 @@ async fn create_bag_without_an_item_ignores_the_missing_secret() {
         .assert()
         .code(0)
         .stdout(predicate::str::contains("Created data_bag[secrets]"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn edit_decrypts_a_v2_item_and_writes_v3_by_default() {
+    let server = MockServer::start().await;
+    encrypted_item_mock(&server).await;
+    Mock::given(method("PUT"))
+        .and(path("/organizations/e2e/data/secrets/passwords"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .mount(&server)
+        .await;
+    let dir = tempfile::tempdir().unwrap();
+    let (home, key) = setup(dir.path());
+    let editor = editor_script(
+        dir.path(),
+        "edit.sh",
+        "printf '{\"id\":\"passwords\",\"string\":\"changed\"}' > \"$1\"",
+    );
+
+    mwc(&server, &home, &key)
+        .env("EDITOR", &editor)
+        .args([
+            "data",
+            "bag",
+            "edit",
+            "secrets",
+            "passwords",
+            "--secret-file",
+            fixture("secret-short.txt").to_str().unwrap(),
+        ])
+        .assert()
+        .code(0)
+        .stdout(predicate::str::contains("Saved data_bag_item[passwords]"));
+
+    let requests = server.received_requests().await.unwrap();
+    let put = requests
+        .iter()
+        .find(|request| request.method.as_str() == "PUT")
+        .unwrap();
+    let body: Value = serde_json::from_slice(&put.body).unwrap();
+    assert_eq!(body["id"], json!("passwords"));
+    assert_eq!(body["string"]["version"], json!(3));
+    assert_eq!(body["string"]["cipher"], json!("aes-256-gcm"));
+    assert!(!body.to_string().contains("hello world"), "{body}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn edit_an_encrypted_item_without_a_secret_fails_before_put() {
+    let server = MockServer::start().await;
+    encrypted_item_mock(&server).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (home, key) = setup(dir.path());
+
+    mwc(&server, &home, &key)
+        .args(["data", "bag", "edit", "secrets", "passwords"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("encrypted data bag"));
+
+    let requests = server.received_requests().await.unwrap();
+    assert!(requests
+        .iter()
+        .all(|request| request.method.as_str() != "PUT"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn edit_respects_data_bag_encrypt_version_two() {
+    let server = MockServer::start().await;
+    encrypted_item_mock(&server).await;
+    Mock::given(method("PUT"))
+        .and(path("/organizations/e2e/data/secrets/passwords"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .mount(&server)
+        .await;
+    let dir = tempfile::tempdir().unwrap();
+    let (home, key) = setup(dir.path());
+    let editor = editor_script(
+        dir.path(),
+        "edit.sh",
+        "printf '{\"id\":\"passwords\",\"string\":\"changed\"}' > \"$1\"",
+    );
+    let config = dir.path().join("knife.rb");
+    std::fs::write(&config, "knife[:data_bag_encrypt_version] = 2\n").unwrap();
+
+    mwc(&server, &home, &key)
+        .env("EDITOR", &editor)
+        .args([
+            "-c",
+            config.to_str().unwrap(),
+            "data",
+            "bag",
+            "edit",
+            "secrets",
+            "passwords",
+            "--secret-file",
+            fixture("secret-short.txt").to_str().unwrap(),
+        ])
+        .assert()
+        .code(0);
+
+    let requests = server.received_requests().await.unwrap();
+    let put = requests
+        .iter()
+        .find(|request| request.method.as_str() == "PUT")
+        .unwrap();
+    let body: Value = serde_json::from_slice(&put.body).unwrap();
+    assert_eq!(body["string"]["version"], json!(2));
+    assert_eq!(body["string"]["cipher"], json!("aes-256-cbc"));
+    assert!(body["string"].get("hmac").is_some());
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -64,24 +64,4 @@ pub async fn create(
     Ok(())
 }
 
-/// Data bag items are always written back, even when unchanged.
-pub async fn edit_data_bag(session: &Session, bag: &str, item: &str) -> Result<(), CliError> {
-    let path = object_path(&["data", bag, item]);
-    let api = session.api().await?;
-    let current = api.get_json(&path).await?;
-    let outcome = editor::edit(
-        &current,
-        &EditOptions {
-            editor: session.ui.editor.clone(),
-            disable_editing: session.ui.disable_editing,
-            abort_on_disable: false,
-        },
-    )?;
-    println!("Saving data bag unencrypted. To encrypt it, provide an appropriate secret.");
-    api.put_json(&path, &outcome.value).await?;
-    println!("Saved data_bag_item[{item}]");
-    if session.ui.print_after {
-        print_value(session, &outcome.value)?;
-    }
-    Ok(())
-}
+
