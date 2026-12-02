@@ -7,8 +7,8 @@ use clap::{Args, Subcommand};
 
 use crate::commands::{CliError, Session};
 use microwave_client_bastion::{
-    self, active_port, chef_host, ensure_tunnel, exit_args, probe_status, read_state, remove_state,
-    run_ssh, BastionError, Settings, MAX_TIMEOUT,
+    self, active_port, chef_host, ensure_tunnel, exit_args, master_running, port_in_use,
+    probe_status, read_state, remove_state, run_ssh, BastionError, Settings, MAX_TIMEOUT,
 };
 
 #[derive(Debug, Args)]
@@ -64,12 +64,8 @@ fn print_info(
         println!("  *      Timeout: {timeout} seconds");
     }
     if let Some(port) = port {
-        if let Some(state) = read_state(&settings.home) {
-            if state.host == settings.host
-                && state.user == settings.user
-                && state.port == port
-                && state.expires_at > state.started_at
-            {
+        if let Some(state) = read_state(&settings.home, &settings.host, &settings.user) {
+            if state.port == port && state.expires_at > state.started_at {
                 println!(
                     "  *      Expires: {} seconds after start",
                     state.expires_at - state.started_at
@@ -85,10 +81,16 @@ async fn start(session: &Session, args: StartArgs) -> Result<(), CliError> {
 
     if let Some(port) = active_port(&settings) {
         println!("WARN: A tunnel on port {port} is running; restarting it");
-        let running = settings.with_port(port).map_err(fail)?;
-        let _ = run_ssh(&exit_args(&running), true);
-        remove_state(&settings.home);
-        let _ = std::fs::remove_file(&running.control_path);
+        let _ = run_ssh(&exit_args(&settings), true);
+        remove_state(&settings.home, &settings.host, &settings.user);
+        let _ = std::fs::remove_file(&settings.control_path);
+        // `-O exit` returns before the master releases the listener.
+        for _ in 0..20 {
+            if !port_in_use(port) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
     }
 
     print_info(
@@ -117,7 +119,11 @@ async fn start(session: &Session, args: StartArgs) -> Result<(), CliError> {
 
 async fn status(session: &Session) -> Result<(), CliError> {
     let settings = settings(session)?;
-    let Some(port) = active_port(&settings) else {
+    let port = active_port(&settings).or_else(|| {
+        // A master without a state file: fall back to the configured port.
+        master_running(&settings).then_some(settings.preferred_or_default())
+    });
+    let Some(port) = port else {
         return Err(fail(BastionError::NotRunning(
             settings.preferred_or_default(),
         )));
@@ -146,18 +152,21 @@ async fn status(session: &Session) -> Result<(), CliError> {
 
 async fn stop(session: &Session) -> Result<(), CliError> {
     let settings = settings(session)?;
-    let Some(port) = active_port(&settings) else {
+    if active_port(&settings).is_none() && !master_running(&settings) {
         return Err(fail(BastionError::NotRunning(
             settings.preferred_or_default(),
         )));
-    };
-    let running = settings.with_port(port).map_err(fail)?;
-    let status = run_ssh(&exit_args(&running), true).map_err(fail)?;
+    }
+    close(&settings)
+}
+
+fn close(settings: &Settings) -> Result<(), CliError> {
+    let status = run_ssh(&exit_args(settings), true).map_err(fail)?;
     if !status.success() {
         return Err(fail(BastionError::StopFailed(status.code().unwrap_or(1))));
     }
-    remove_state(&settings.home);
-    let _ = std::fs::remove_file(&running.control_path);
+    remove_state(&settings.home, &settings.host, &settings.user);
+    let _ = std::fs::remove_file(&settings.control_path);
     println!("OK:   Tunnel closed, you're safe now");
     Ok(())
 }

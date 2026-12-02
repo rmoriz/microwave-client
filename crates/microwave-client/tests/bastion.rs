@@ -85,8 +85,22 @@ fn mwc(env: &Env) -> Command {
         .env_remove("KNIFE_HOME")
         .env_remove("CHEF_USER")
         .env_remove("USER")
-        .env_remove("LOGNAME");
+        .env_remove("LOGNAME")
+        .env_remove("MWC_BASTION_AUTO_START");
     command
+}
+
+impl Drop for Env {
+    fn drop(&mut self) {
+        // The private /tmp socket directory is keyed by this temp HOME.
+        if let Ok(path) =
+            microwave_client_bastion::control_path(&self.home, "bastion.example.net", "alice")
+        {
+            if let Some(directory) = path.parent() {
+                let _ = std::fs::remove_dir_all(directory);
+            }
+        }
+    }
 }
 
 fn ssh_log(env: &Env) -> String {
@@ -98,10 +112,10 @@ fn free_port() -> u16 {
     listener.local_addr().unwrap().port()
 }
 
-/// Where the control socket for `port` lives, as the bastion crate computes it.
+/// Where the control socket for the target lives, as the bastion crate computes it.
 #[cfg(unix)]
-fn control_socket(home: &Path, port: u16) -> PathBuf {
-    microwave_client_bastion::control_path(home, port).unwrap()
+fn control_socket(home: &Path, host: &str, user: &str) -> PathBuf {
+    microwave_client_bastion::control_path(home, host, user).unwrap()
 }
 
 fn append_config(env: &Env, lines: &str) {
@@ -110,8 +124,29 @@ fn append_config(env: &Env, lines: &str) {
     std::fs::write(&env.config, contents).unwrap();
 }
 
+fn state_files(env: &Env) -> Vec<PathBuf> {
+    let directory = env.home.join(".chef");
+    let Ok(entries) = std::fs::read_dir(&directory) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            name.starts_with("bastion-") && name.ends_with(".json")
+        })
+        .collect()
+}
+
+fn has_state(env: &Env) -> bool {
+    !state_files(env).is_empty()
+}
+
 fn state_port(env: &Env) -> u16 {
-    let text = std::fs::read_to_string(env.home.join(".chef/bastion.json")).unwrap();
+    let files = state_files(env);
+    assert_eq!(files.len(), 1, "expected exactly one state file");
+    let text = std::fs::read_to_string(&files[0]).unwrap();
     let value: serde_json::Value = serde_json::from_str(&text).unwrap();
     value["port"].as_u64().unwrap() as u16
 }
@@ -141,6 +176,28 @@ fn start_falls_back_to_an_ephemeral_port_when_the_configured_one_is_taken() {
     let log = ssh_log(&env);
     assert!(log.contains(&format!("-D 127.0.0.1:{busy}")), "{log}");
     assert!(log.contains(&format!("-D 127.0.0.1:{used}")), "{log}");
+
+    // Reusing the tunnel must not repeat the fallback warning.
+    let key = dir.path().join("pivotal.pem");
+    std::fs::write(&key, KEY_PEM).unwrap();
+    mwc(&env)
+        .env("MWC_TEST_BUSY_PORT", busy.to_string())
+        .args([
+            "-c",
+            env.config.to_str().unwrap(),
+            "-u",
+            "pivotal",
+            "-k",
+            key.to_str().unwrap(),
+            "node",
+            "list",
+        ])
+        .assert()
+        .code(1)
+        .stderr(
+            predicate::str::contains("Is the bastion tunnel running?")
+                .and(predicate::str::contains("is in use").not()),
+        );
     drop(listener);
 }
 
@@ -225,7 +282,7 @@ fn start_creates_the_tunnel_state_and_stop_closes_it() {
         );
 
     assert!(env.marker.exists());
-    assert!(env.home.join(".chef/bastion.json").exists());
+    assert!(has_state(&env));
     let log = ssh_log(&env);
     assert!(log.contains("-D 127.0.0.1:4443"), "{log}");
     assert!(log.contains("sleep 600"), "{log}");
@@ -240,7 +297,7 @@ fn start_creates_the_tunnel_state_and_stop_closes_it() {
         ));
 
     assert!(!env.marker.exists());
-    assert!(!env.home.join(".chef/bastion.json").exists());
+    assert!(!has_state(&env));
     assert!(ssh_log(&env).contains("-O exit"), "{}", ssh_log(&env));
 }
 
@@ -254,7 +311,7 @@ fn start_replaces_a_stale_control_socket() {
     let port = free_port();
     let env = setup(dir.path(), port, "https://chef.example/organizations/e2e");
 
-    let socket = control_socket(&env.home, port);
+    let socket = control_socket(&env.home, "bastion.example.net", "alice");
     std::fs::create_dir_all(socket.parent().unwrap()).unwrap();
     drop(std::os::unix::net::UnixListener::bind(&socket).unwrap());
     assert!(socket.exists(), "the stale socket fixture must exist");
@@ -419,7 +476,7 @@ async fn node_list_auto_starts_the_tunnel() {
         "the tunnel must have been auto-started"
     );
     assert!(ssh_log(&env).contains("sleep 120"), "{}", ssh_log(&env));
-    assert!(env.home.join(".chef/bastion.json").exists());
+    assert!(has_state(&env));
 }
 
 #[tokio::test(flavor = "multi_thread")]

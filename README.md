@@ -253,15 +253,18 @@ knife[:bastion_local_port] = 4443   # optional, defaults to a free port
 knife[:bastion_network] = "corp"    # optional, only a token reminder
 ```
 
-`mwc bastion start` opens an OpenSSH ControlMaster SOCKS proxy
-(`ssh -f -n -M -S /tmp/mwc-<uid>/bastion-<port>.sock -D 127.0.0.1:<port> … sleep
-<timeout>`), default 600 s, maximum 3600 s. Without `bastion_local_port` the
+`mwc bastion start` opens an OpenSSH ControlMaster
+(`ssh -f -n -M -S /tmp/mwc-<uid>-<hash>/bastion-<target>.sock … sleep <timeout>`)
+and adds the SOCKS listener to it with `ssh -O forward -D 127.0.0.1:<port>`;
+the timeout defaults to 600 s, maximum 3600 s. Without `bastion_local_port` the
 OS picks a free port; a configured port is used when it is free and skipped
-(with a note) when something else already owns it. The port actually in use is
-recorded in `~/.chef/bastion.json`, so every `mwc` invocation — including
-concurrent ones in other terminals — reuses that tunnel instead of starting
-another. While `bastion_host` is configured, every request (API, sandbox
-uploads/downs) is routed through `socks5h://127.0.0.1:<port>` automatically.
+(with a note) when something else already owns it — the fallback happens on the
+same authenticated connection, so MFA is not repeated. The port actually in use
+is recorded in `~/.chef/bastion-<target>.json`, so every `mwc` invocation —
+including concurrent ones in other terminals — reuses that tunnel instead of
+starting another. While `bastion_host` is configured, every request (API,
+sandbox uploads/downs) is routed through `socks5h://127.0.0.1:<port>`
+automatically.
 
 API commands **auto-start** the tunnel when it is not running, so
 `mwc node list` works without a separate `bastion start`. Auto-start uses
@@ -271,7 +274,9 @@ then fail with a hint until `mwc bastion start` is run. `mwc bastion status` che
 port and an unsigned `GET /_status` through the tunnel. `mwc bastion stop`
 exits the master. The control socket lives in a private `/tmp/mwc-<uid>/`
 directory (0700) because `$HOME/.chef` can exceed the Unix socket path limit.
-The state file is `~/.chef/bastion.json` (0600).
+The state file is `~/.chef/bastion-<target>.json` (0600), one per bastion
+host/user; a tunnel from an older release is picked up through the legacy
+`~/.chef/bastion.json`.
 
 Existing `knife-bastion` configs work unchanged, including the
 `require "knife-bastion/activate"` line. `MWC_SSH` overrides the `ssh` binary
@@ -311,8 +316,9 @@ Requests use `X-Ops-Sign` protocol 1.3 only: SHA-256 with PKCS#1 v1.5
 - API commands auto-start a missing bastion tunnel (opt out with
   `knife[:bastion_auto_start] = false` or `MWC_BASTION_AUTO_START=0`).
 - The bastion SOCKS port is ephemeral unless `bastion_local_port` is set;
-  `~/.chef/bastion.json` records the port in use, so concurrent commands share
-  one tunnel and a configured port that is already taken is skipped.
+  `~/.chef/bastion-<target>.json` records the port in use, so concurrent
+  commands share one tunnel and a configured port that is already taken is
+  skipped.
 
 ## Exit codes
 

@@ -40,34 +40,42 @@ of fighting over a port.
 
 `Settings` gains `preferred_port: Option<u16>` (from
 `knife[:bastion_local_port]` / `[bastion] local_port`). `None` means "let the
-OS choose". `Settings::with_port(port)` clones the settings with the derived
-control socket `…/bastion-<port>.sock`.
+OS choose". The ControlMaster socket is keyed by host and user, not by port, so
+one master serves every port decision.
 
-- `free_port()` binds `127.0.0.1:0`, reads the assigned port, and drops the
-  listener.
+- `start_master()` establishes the SSH connection with no forward
+  (`ssh -f -n -M -S <socket> <host> sleep <timeout>`). Password and MFA prompts
+  happen here, exactly once.
+- The SOCKS listener is then added to that master with
+  `ssh -O forward -D 127.0.0.1:<port>`. A busy port fails at this step, on the
+  already authenticated connection.
 - `ensure_tunnel(settings, timeout) -> State`:
-  1. `active_port(settings)` — a live master named by
-     `~/.chef/bastion.json` for the same host/user, else a live master on the
-     preferred (or default) control socket. Reuse it, no new ssh.
-  2. With a preferred port, start there. If `ssh` fails and the port is now
-     bound by someone else (`port_in_use`), fall through instead of reporting
-     the bind error.
-  3. Otherwise start on `free_port()`. Retry once or twice if that port was
-     taken in the meantime; any other failure (auth, MFA, host key) is
-     reported as-is.
-  4. Write `~/.chef/bastion.json` with the port actually used.
+  1. `active_port(settings)` — a live master plus a state file for the same
+     host/user. Reuse it, no new ssh.
+  2. Otherwise start the master if it is not running (a master without state
+     is reused, only the forward is added).
+  3. Try the configured port first, then up to three `free_port()` values,
+     each with `-O forward`. The first success is recorded.
+  4. If every forward fails, exit a master this call started and report the
+     forward error.
+- Because the fallback stays on one master, a taken port never triggers a
+  second authentication prompt.
 - Auto-start uses `ensure_tunnel`, so a second command reuses the running
   tunnel. `mwc bastion start` keeps its restart semantics: it stops the active
-  tunnel first, then calls `ensure_tunnel`.
+  tunnel first (waiting briefly for the listener to close), then calls
+  `ensure_tunnel`.
 - `status` and `stop` resolve the port through `active_port`, so they follow
   ephemeral tunnels. With no live tunnel they report the configured (or
   default) port, as before.
 
 ### State file
 
-Still `~/.chef/bastion.json`, 0600. The host and user are checked before a
-recorded port is reused. Writes go to a per-process temp file and are renamed
-into place, so concurrent writers cannot leave half a file behind.
+One file per target: `~/.chef/bastion-<tag>.json` (0600), where the tag is a
+hash of `user@host`. Two configs pointing at different bastions therefore do
+not overwrite each other's port. A legacy `~/.chef/bastion.json` is still read
+(and removed) when its host/user match. Writes go to a per-process temp file
+and are renamed into place, so concurrent writers cannot leave half a file
+behind.
 
 ### Messages
 

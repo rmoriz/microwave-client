@@ -81,12 +81,14 @@ impl Session {
                     let state = microwave_client_bastion::ensure_tunnel(&settings, timeout)
                         .await
                         .map_err(|error| CliError::Message(error.to_string()))?;
-                    if let Some(preferred) = settings.preferred_port {
-                        if preferred != state.port {
-                            eprintln!(
-                                "Port {preferred} is in use; using port {} instead",
-                                state.port
-                            );
+                    if active.is_none() {
+                        if let Some(preferred) = settings.preferred_port {
+                            if preferred != state.port {
+                                eprintln!(
+                                    "Port {preferred} is in use; using port {} instead",
+                                    state.port
+                                );
+                            }
                         }
                     }
                     port = state.port;
