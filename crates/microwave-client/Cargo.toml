@@ -18,6 +18,7 @@ clap.workspace = true
 microwave-client-api = { path = "../microwave-client-api" }
 microwave-client-auth = { path = "../microwave-client-auth" }
 microwave-client-bastion = { path = "../microwave-client-bastion" }
+microwave-client-bootstrap = { path = "../microwave-client-bootstrap" }
 microwave-client-config = { path = "../microwave-client-config" }
 microwave-client-cookbook = { path = "../microwave-client-cookbook" }
 reqwest.workspace = true

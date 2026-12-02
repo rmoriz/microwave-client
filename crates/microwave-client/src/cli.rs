@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use clap::{ArgAction, Args, CommandFactory, Parser, Subcommand, ValueEnum};
 
 use crate::commands::bastion::BastionCommand;
+use crate::commands::bootstrap::BootstrapArgs;
 use crate::commands::client::ClientCommand;
 use crate::commands::config::ConfigCommand;
 use crate::commands::configure::ConfigureArgs;
@@ -202,6 +203,8 @@ pub enum Commands {
         #[command(subcommand)]
         command: CookbookCommand,
     },
+    /// Bootstrap a Cinc node over SSH.
+    Bootstrap(BootstrapArgs),
     /// Write a credentials profile.
     Configure(ConfigureArgs),
     /// Show and select configuration and profiles.
@@ -310,6 +313,7 @@ pub fn run() -> i32 {
             Commands::Search(args) => commands::search::run(&session, args).await,
             Commands::Status(args) => commands::status::run(&session, args).await,
             Commands::Cookbook { command } => commands::cookbook::run(&session, command).await,
+            Commands::Bootstrap(args) => commands::bootstrap::run(&session, args).await,
             Commands::Configure(args) => commands::configure::run(&session, args).await,
             Commands::Config { command } => commands::config::run(&session, command).await,
             Commands::Ssl { command } => commands::ssl::run(&session, command).await,

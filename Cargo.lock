@@ -1016,6 +1016,7 @@ dependencies = [
  "microwave-client-api",
  "microwave-client-auth",
  "microwave-client-bastion",
+ "microwave-client-bootstrap",
  "microwave-client-config",
  "microwave-client-cookbook",
  "predicates",

@@ -1,6 +1,7 @@
 //! Command dispatch and shared command state.
 
 pub mod bastion;
+pub mod bootstrap;
 pub mod client;
 pub mod config;
 pub mod configure;
@@ -127,6 +128,8 @@ pub enum CliError {
     Render(#[from] RenderError),
     #[error("{0}")]
     Cookbook(#[from] microwave_client_cookbook::CookbookError),
+    #[error("{0}")]
+    Bootstrap(#[from] microwave_client_bootstrap::BootstrapError),
     #[error("{0}")]
     Json(#[from] serde_json::Error),
     #[error("{0}")]
