@@ -1147,6 +1147,7 @@ version = "0.1.0"
 dependencies = [
  "microwave-client-api",
  "regex",
+ "serde",
  "serde_json",
  "thiserror",
 ]
