@@ -27,6 +27,7 @@ base64 = "0.22"
 cbc = { version = "0.1", features = ["alloc"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 clap = { version = "4", features = ["derive"] }
+clap_complete = "4"
 futures-util = "0.3"
 hmac = "0.12"
 md-5 = "0.10"

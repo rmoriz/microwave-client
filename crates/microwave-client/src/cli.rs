@@ -8,6 +8,7 @@ use crate::commands::acl::AclCommand;
 use crate::commands::bastion::BastionCommand;
 use crate::commands::bootstrap::BootstrapArgs;
 use crate::commands::client::ClientCommand;
+use crate::commands::completions::CompletionsArgs;
 use crate::commands::config::ConfigCommand;
 use crate::commands::configure::ConfigureArgs;
 use crate::commands::cookbook::CookbookCommand;
@@ -237,6 +238,8 @@ pub enum Commands {
         #[command(subcommand)]
         command: ConfigCommand,
     },
+    /// Emit a shell completion script.
+    Completions(CompletionsArgs),
     /// Check or fetch the server certificate.
     Ssl {
         #[command(subcommand)]
@@ -272,6 +275,12 @@ pub fn run() -> i32 {
     if cli.global.version || matches!(&cli.command, Some(Commands::Version)) {
         println!("{}", version_line());
         return exit::OK;
+    }
+
+    // Completions describe the command tree, not the server: dispatch them
+    // before any configuration is resolved so they work on a bare machine.
+    if let Some(Commands::Completions(args)) = &cli.command {
+        return finish(commands::completions::run(args));
     }
 
     let Some(command) = cli.command else {
@@ -347,12 +356,18 @@ pub fn run() -> i32 {
             Commands::Bootstrap(args) => commands::bootstrap::run(&session, *args).await,
             Commands::Configure(args) => commands::configure::run(&session, args).await,
             Commands::Config { command } => commands::config::run(&session, command).await,
+            // Handled before the configuration is resolved.
+            Commands::Completions(_) => Ok(()),
             Commands::Ssl { command } => commands::ssl::run(&session, command).await,
             Commands::Bastion { command } => commands::bastion::run(&session, command).await,
             Commands::Ssh(args) => commands::ssh::run(&session, *args).await,
         }
     });
 
+    finish(result)
+}
+
+fn finish(result: Result<(), CliError>) -> i32 {
     match result {
         Ok(()) => exit::OK,
         Err(CliError::Exit(code, message)) => {
@@ -369,17 +384,32 @@ pub fn run() -> i32 {
 }
 
 fn version_line() -> String {
-    format!(
-        "mwc {} (knife-compatible {})",
-        env!("CARGO_PKG_VERSION"),
-        KNIFE_COMPAT_VERSION
-    )
+    version_line_from(env!("CARGO_PKG_VERSION"), option_env!("MWC_GIT_DESCRIBE"))
+}
+
+fn version_line_from(version: &str, describe: Option<&str>) -> String {
+    let describe = describe
+        .map(str::trim)
+        .filter(|describe| !describe.is_empty())
+        .map(|describe| describe.trim_start_matches('v'));
+    match describe {
+        // A tag describe (`0.1.0-12-gabc1234`) already carries the version.
+        Some(describe) if describe == version || describe.starts_with(&format!("{version}-")) => {
+            format!("mwc {describe} (knife-compatible {KNIFE_COMPAT_VERSION})")
+        }
+        // A bare commit id or a describe of an older tag stays an annotation.
+        Some(describe) => {
+            format!("mwc {version} ({describe}, knife-compatible {KNIFE_COMPAT_VERSION})")
+        }
+        None => format!("mwc {version} (knife-compatible {KNIFE_COMPAT_VERSION})"),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use clap::Parser;
 
+    use super::version_line_from;
     use super::{Cli, Commands};
     use crate::commands::client::ClientCommand;
     use crate::commands::cookbook::CookbookCommand;
@@ -397,6 +427,27 @@ mod tests {
             .unwrap_or_else(|error| panic!("{args:?} must parse: {error}"))
             .command
             .expect("expected a subcommand")
+    }
+
+    #[test]
+    fn the_version_line_appends_the_describe_annotation() {
+        let compat = "knife-compatible 19.0.153";
+        assert_eq!(
+            version_line_from("0.1.0", None),
+            format!("mwc 0.1.0 ({compat})")
+        );
+        assert_eq!(
+            version_line_from("0.1.0", Some("v0.1.0-2-gabc1234")),
+            format!("mwc 0.1.0-2-gabc1234 ({compat})")
+        );
+        assert_eq!(
+            version_line_from("0.1.0", Some("abc1234")),
+            format!("mwc 0.1.0 (abc1234, {compat})")
+        );
+        assert_eq!(
+            version_line_from("0.1.0", Some("  ")),
+            format!("mwc 0.1.0 ({compat})")
+        );
     }
 
     #[test]

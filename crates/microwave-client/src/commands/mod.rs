@@ -4,6 +4,7 @@ pub mod acl;
 pub mod bastion;
 pub mod bootstrap;
 pub mod client;
+pub mod completions;
 pub mod config;
 pub mod configure;
 pub mod cookbook;
