@@ -758,18 +758,33 @@ mod tests {
 
     #[test]
     fn free_port_is_bindable() {
-        let port = free_port().unwrap();
-        assert_ne!(port, 0);
-        std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
+        // `free_port` closes its probe listener before returning, so a test
+        // running in parallel can be handed the same ephemeral port between
+        // that close and this bind. Retry instead of failing the build.
+        for _ in 0..20 {
+            let port = free_port().unwrap();
+            assert_ne!(port, 0);
+            if std::net::TcpListener::bind(("127.0.0.1", port)).is_ok() {
+                return;
+            }
+        }
+        panic!("free_port never returned a bindable port in 20 attempts");
     }
 
     #[test]
     fn port_in_use_detects_a_bound_port() {
-        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
-        let port = listener.local_addr().unwrap().port();
-        assert!(port_in_use(port));
-        drop(listener);
-        assert!(!port_in_use(port));
+        // A parallel test can bind the released port between the drop and the
+        // probe, so retry with a fresh port instead of failing the build.
+        for _ in 0..20 {
+            let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+            let port = listener.local_addr().unwrap().port();
+            assert!(port_in_use(port));
+            drop(listener);
+            if !port_in_use(port) {
+                return;
+            }
+        }
+        panic!("port_in_use never reported a released port as free");
     }
 
     #[test]
