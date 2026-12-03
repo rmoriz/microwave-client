@@ -52,6 +52,26 @@ Targets: Linux (x86_64, aarch64) and macOS (aarch64). Windows is out of scope
 for v1. The TLS stack uses rustls with the ring provider, so the build needs a
 C compiler/assembler (no cmake or aws-lc).
 
+Tagged `v*` releases publish tarballs for those targets. Every push to `main`
+also refreshes a `rolling` prerelease with the same tarballs, so the newest
+build is always at one URL. Each tarball contains `mwc` and `completions/`.
+
+### Shell completion
+
+```sh
+# bash (requires the bash-completion package)
+mwc completions bash > ~/.local/share/bash-completion/completions/mwc
+
+# zsh (a directory on $fpath, after compinit)
+mwc completions zsh --output ~/.zfunc
+```
+
+`mwc completions <shell>` also accepts `fish`, `elvish` and `powershell`; it
+writes the script to stdout unless `-o/--output DIR` is given. It never reads
+the configuration, so it works before the first `mwc configure`. The checked-in
+`completions/bash/mwc.bash` and `completions/zsh/_mwc` are produced by the same
+command, and a test fails when they drift from the command tree.
+
 ## Quick start
 
 ```sh
@@ -154,6 +174,7 @@ credentials profile. A malformed file fails with its path.
 |---|---|
 | `configure` | interactive credentials profile |
 | `config` | `show`, `get`, `list`, `use` plus the deprecated `use-profile`, `list-profiles`, `get-profile` |
+| `completions` | emit a completion script: `bash`, `zsh`, `fish`, `elvish`, `powershell` (`-o/--output DIR`) |
 | `node` | `list`, `show` (`-a/--attribute`, `-S`), `create`, `edit`, `from file`, `delete`, `run_list add/remove/set`, `environment set` |
 | `role` | `list`, `show`, `create`, `edit`, `from file`, `delete`, `run_list add/remove/set/clear` |
 | `environment` | `list`, `show`, `create`, `edit`, `from file`, `delete` |

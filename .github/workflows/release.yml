@@ -26,6 +26,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
@@ -34,8 +36,14 @@ jobs:
         uses: taiki-e/install-action@v2
         with:
           tool: cross
+      - name: Describe the build
+        id: describe
+        shell: bash
+        run: echo "value=$(git describe --tags --always --dirty)" >> "$GITHUB_OUTPUT"
       - name: Build
         shell: bash
+        env:
+          MWC_GIT_DESCRIBE: ${{ steps.describe.outputs.value }}
         run: |
           if [ "${{ matrix.cross }}" = "true" ]; then
             cross build --release -p microwave-client --target ${{ matrix.target }}
@@ -47,7 +55,8 @@ jobs:
         run: |
           tag="${GITHUB_REF_NAME}"
           tar -czf "mwc-${tag}-${{ matrix.target }}.tar.gz" \
-            -C "target/${{ matrix.target }}/release" mwc
+            -C "target/${{ matrix.target }}/release" mwc \
+            -C "$GITHUB_WORKSPACE" completions
       - uses: softprops/action-gh-release@v2
         with:
           files: mwc-*.tar.gz

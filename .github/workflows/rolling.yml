@@ -1,0 +1,107 @@
+name: rolling
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+# One rolling build at a time; a newer push supersedes an older one.
+concurrency:
+  group: rolling-release
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RELEASE_TAG: rolling
+
+jobs:
+  build:
+    name: build ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            cross: false
+          - os: ubuntu-latest
+            target: aarch64-unknown-linux-gnu
+            cross: true
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            cross: false
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: Install cross
+        if: matrix.cross
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cross
+      - name: Describe the build
+        id: describe
+        shell: bash
+        run: echo "value=$(git describe --tags --always --dirty)" >> "$GITHUB_OUTPUT"
+      - name: Build
+        shell: bash
+        env:
+          MWC_GIT_DESCRIBE: ${{ steps.describe.outputs.value }}
+        run: |
+          if [ "${{ matrix.cross }}" = "true" ]; then
+            cross build --release -p microwave-client --target ${{ matrix.target }}
+          else
+            cargo build --release -p microwave-client --target ${{ matrix.target }}
+          fi
+      - name: Package
+        shell: bash
+        run: |
+          tar -czf "mwc-${RELEASE_TAG}-${{ matrix.target }}.tar.gz" \
+            -C "target/${{ matrix.target }}/release" mwc \
+            -C "$GITHUB_WORKSPACE" completions
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mwc-${{ matrix.target }}
+          path: mwc-${{ env.RELEASE_TAG }}-${{ matrix.target }}.tar.gz
+
+  publish:
+    name: publish rolling
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Write the release notes
+        shell: bash
+        run: |
+          {
+            echo "Rolling build of \`main\` at \`$(git rev-parse --short=12 HEAD)\`."
+            echo
+            echo "$(git log -1 --pretty='%s')"
+            echo
+            echo "[Commit](https://github.com/${{ github.repository }}/commit/${{ github.sha }}) · [Workflow run](https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }})"
+          } > body.md
+      - name: Replace the previous rolling release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release delete "$RELEASE_TAG" --yes --cleanup-tag || true
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: Rolling build
+          body_path: body.md
+          prerelease: true
+          target_commitish: ${{ github.sha }}
+          fail_on_unmatched_files: true
+          files: dist/mwc-*.tar.gz
