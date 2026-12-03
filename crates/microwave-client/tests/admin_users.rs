@@ -599,11 +599,27 @@ async fn user_delete_without_disassociation_only_deletes_the_root_user() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn user_password_puts_the_password_and_the_recovery_flag() {
+async fn user_password_puts_the_merged_user_object_with_the_password_and_recovery_flag() {
     let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/users/bob"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "username": "bob",
+            "display_name": "Bob",
+            "first_name": "",
+            "last_name": "",
+            "email": "bob@example.com"
+        })))
+        .mount(&server)
+        .await;
     Mock::given(method("PUT"))
         .and(path("/users/bob"))
         .and(body_json(json!({
+            "username": "bob",
+            "display_name": "Bob",
+            "first_name": "",
+            "last_name": "",
+            "email": "bob@example.com",
             "password": "s3cret",
             "recovery_authentication_enabled": true
         })))
@@ -613,6 +629,11 @@ async fn user_password_puts_the_password_and_the_recovery_flag() {
     Mock::given(method("PUT"))
         .and(path("/users/bob"))
         .and(body_json(json!({
+            "username": "bob",
+            "display_name": "Bob",
+            "first_name": "",
+            "last_name": "",
+            "email": "bob@example.com",
             "recovery_authentication_enabled": false
         })))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
@@ -639,7 +660,15 @@ async fn user_password_puts_the_password_and_the_recovery_flag() {
         ));
 
     let requests = server.received_requests().await.unwrap();
-    assert_eq!(wire(&requests), ["PUT /users/bob", "PUT /users/bob"]);
+    assert_eq!(
+        wire(&requests),
+        [
+            "GET /users/bob",
+            "PUT /users/bob",
+            "GET /users/bob",
+            "PUT /users/bob"
+        ]
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -674,10 +703,24 @@ async fn user_password_rejects_missing_or_conflicting_arguments() {
 #[tokio::test(flavor = "multi_thread")]
 async fn user_reregister_writes_a_version_zero_key_to_the_file_only() {
     let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/users/bob"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "username": "bob",
+            "display_name": "Bob",
+            "email": "bob@example.com"
+        })))
+        .mount(&server)
+        .await;
     Mock::given(method("PUT"))
         .and(path("/users/bob"))
         .and(header("x-ops-server-api-version", "0"))
-        .and(body_json(json!({"private_key": true})))
+        .and(body_json(json!({
+            "username": "bob",
+            "display_name": "Bob",
+            "email": "bob@example.com",
+            "private_key": true
+        })))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "private_key": "-----BEGIN RSA PRIVATE KEY-----\nnew\n-----END RSA PRIVATE KEY-----\n"
         })))
@@ -706,9 +749,9 @@ async fn user_reregister_writes_a_version_zero_key_to_the_file_only() {
     }
 
     let requests = server.received_requests().await.unwrap();
-    assert_eq!(wire(&requests), ["PUT /users/bob"]);
+    assert_eq!(wire(&requests), ["GET /users/bob", "PUT /users/bob"]);
     assert_eq!(
-        requests[0]
+        requests[1]
             .headers
             .get("x-ops-server-api-version")
             .unwrap()
@@ -721,6 +764,15 @@ async fn user_reregister_writes_a_version_zero_key_to_the_file_only() {
 #[tokio::test(flavor = "multi_thread")]
 async fn user_reregister_prints_the_key_to_stdout_without_a_file() {
     let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/users/bob"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "username": "bob",
+            "display_name": "Bob",
+            "email": "bob@example.com"
+        })))
+        .mount(&server)
+        .await;
     Mock::given(method("PUT"))
         .and(path("/users/bob"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
@@ -797,6 +849,66 @@ async fn user_create_with_orgname_associates_and_accepts_the_request() {
             "POST /users",
             "POST /organizations/acme/association_requests",
             "PUT /users/bob/association_requests/abc123"
+        ]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn user_create_with_orgname_keeps_the_key_when_association_fails() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/users"))
+        .respond_with(ResponseTemplate::new(201).set_body_json(json!({
+            "uri": "http://chef/users/bob",
+            "chef_key": {
+                "name": "default",
+                "private_key": "-----BEGIN RSA PRIVATE KEY-----\nnew\n-----END RSA PRIVATE KEY-----\n"
+            }
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/organizations/typo/association_requests"))
+        .respond_with(
+            ResponseTemplate::new(404).set_body_json(json!({"error": "organization not found"})),
+        )
+        .mount(&server)
+        .await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (home, key) = setup(dir.path());
+    let out = dir.path().join("bob.pem");
+
+    mwc(&server, &home, &key)
+        .args([
+            "user",
+            "create",
+            "bob",
+            "--email",
+            "bob@example.com",
+            "--password",
+            "s3cret",
+            "--orgname",
+            "typo",
+            "-f",
+            out.to_str().unwrap(),
+        ])
+        .assert()
+        .code(1)
+        .stdout(predicate::str::contains("Created bob"));
+
+    // The account exists, so the generated key must have been saved even
+    // though the association request failed.
+    assert!(std::fs::read_to_string(&out)
+        .unwrap()
+        .contains("BEGIN RSA PRIVATE KEY"));
+
+    let requests = server.received_requests().await.unwrap();
+    assert_eq!(
+        wire(&requests),
+        [
+            "POST /users",
+            "POST /organizations/typo/association_requests"
         ]
     );
 }

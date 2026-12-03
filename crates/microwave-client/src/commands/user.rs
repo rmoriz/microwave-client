@@ -7,7 +7,7 @@
 use std::path::PathBuf;
 
 use clap::{Args, Subcommand};
-use serde_json::{json, Value};
+use serde_json::Value;
 
 use crate::commands::key;
 use crate::commands::{list_map, print_value, valid_knife_name, CliError, Session};
@@ -101,7 +101,7 @@ pub struct DeleteArgs {
     pub no_disassociate_user: bool,
 }
 
-#[derive(Debug, Args)]
+#[derive(Args)]
 pub struct PasswordArgs {
     pub name: String,
 
@@ -111,6 +111,17 @@ pub struct PasswordArgs {
     /// Disable local recovery authentication (external auth such as LDAP).
     #[arg(long = "enable-external-auth")]
     pub enable_external_auth: bool,
+}
+
+impl std::fmt::Debug for PasswordArgs {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("PasswordArgs")
+            .field("name", &self.name)
+            .field("password", &self.password.as_ref().map(|_| "<redacted>"))
+            .field("enable_external_auth", &self.enable_external_auth)
+            .finish()
+    }
 }
 
 #[derive(Debug, Args)]
@@ -227,17 +238,18 @@ async fn create(session: &Session, args: CreateArgs) -> Result<(), CliError> {
     });
     let created = post_user(session, &body).await?;
 
-    if let Some(org) = org {
-        let root = session.root_api().await?;
-        crate::commands::org::associate(root, org, name).await?;
-    }
-
+    // Save the generated key before associating: a failed association must not
+    // leave a created account whose key nobody kept.
     println!("Created {name}");
     if let Some(private_key) = key::private_key(&created) {
         match &args.file {
             Some(path) => key::write_private_key(path, private_key)?,
             None => println!("{private_key}"),
         }
+    }
+    if let Some(org) = org {
+        let root = session.root_api().await?;
+        crate::commands::org::associate(root, org, name).await?;
     }
     if session.ui.print_after {
         let mut shown = created.clone();
@@ -403,12 +415,20 @@ async fn password(session: &Session, args: PasswordArgs) -> Result<(), CliError>
 
     // External auth disables local recovery authentication; a password enables
     // it again. The payload layer applies no policy, so the command decides.
-    let body = password_body(args.password.as_deref(), !args.enable_external_auth);
-    session
-        .root_api()
-        .await?
-        .put_json(&user_path(name), &body)
-        .await?;
+    //
+    // The update validates the whole user, so knife's GET-then-PUT is required:
+    // a body with only `password` and the recovery flag is rejected.
+    let api = session.root_api().await?;
+    let path = user_path(name);
+    let mut user = api.get_json(&path).await?;
+    let object = user
+        .as_object_mut()
+        .ok_or_else(|| CliError::Message(format!("GET {path} did not return a JSON object")))?;
+    let fields = password_body(args.password.as_deref(), !args.enable_external_auth);
+    for (key, value) in fields.as_object().expect("password_body is an object") {
+        object.insert(key.clone(), value.clone());
+    }
+    api.put_json(&path, &user).await?;
     println!("Authentication info updated for {name}.");
     Ok(())
 }
@@ -421,13 +441,19 @@ async fn reregister(session: &Session, args: ReregisterArgs) -> Result<(), CliEr
         key::check_writable(path)?;
     }
 
-    // `Chef::UserV1#reregister` only works against API version 0; the version
-    // header is part of the signature, so this needs its own client.
+    // `Chef::UserV1#reregister` loads the user with the configured client and
+    // PUTs the whole object back with the API version 0 client: a body with
+    // only `private_key` is rejected by the update validation. The version
+    // header is part of the signature, so the two calls need separate clients.
+    let path = user_path(name);
+    let mut user = session.root_api().await?.get_json(&path).await?;
+    let object = user
+        .as_object_mut()
+        .ok_or_else(|| CliError::Message(format!("GET {path} did not return a JSON object")))?;
+    object.insert("private_key".to_string(), Value::Bool(true));
+
     let api = session.root_api_versioned("0").await?;
-    let updated = match api
-        .put_json(&user_path(name), &json!({"private_key": true}))
-        .await
-    {
+    let updated = match api.put_json(&path, &user).await {
         Ok(updated) => updated,
         Err(ApiError::Server { status, message }) if version_rejected(status, &message) => {
             return Err(CliError::Message(format!(
@@ -492,4 +518,24 @@ fn organization_names(value: &Value) -> Vec<String> {
 /// The Knife name rule, minus the paths that would escape the `users` segment.
 fn valid_user_name(name: &str) -> Result<&str, CliError> {
     valid_knife_name("user", name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::PasswordArgs;
+
+    #[test]
+    fn password_args_debug_redacts_the_password() {
+        let args = PasswordArgs {
+            name: "bob".to_string(),
+            password: Some("hunter2".to_string()),
+            enable_external_auth: false,
+        };
+
+        let rendered = format!("{args:?}");
+
+        assert!(!rendered.contains("hunter2"), "{rendered}");
+        assert!(rendered.contains("<redacted>"), "{rendered}");
+        assert!(rendered.contains("bob"), "{rendered}");
+    }
 }
