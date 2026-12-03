@@ -44,6 +44,22 @@ fn no_sudo_disables_the_wrapper_and_never_accepts_keys_silently() {
     assert!(argv.contains(&"UserKnownHostsFile=/dev/null".to_string()));
 }
 
+/// Linux can refuse to execute a script that was written moments ago with
+/// `ETXTBSY` while a sibling thread's `fork` still holds a duplicate of the
+/// write handle. Retry briefly instead of failing the build.
+#[cfg(unix)]
+fn spawn_fresh_script(binary: &str, argv: &[String], script: &[u8]) -> i32 {
+    for _ in 0..50 {
+        match run_with(binary, argv, script) {
+            Err(error) if error.to_string().contains("Text file busy") => {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            other => return other.unwrap(),
+        }
+    }
+    panic!("the freshly written script never became executable");
+}
+
 #[cfg(unix)]
 #[test]
 fn sends_the_script_on_stdin_and_returns_the_remote_status() {
@@ -55,12 +71,11 @@ fn sends_the_script_on_stdin_and_returns_the_remote_status() {
     std::fs::write(&script, "#!/bin/sh\ncat > \"$1\"\nexit 7\n").unwrap();
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
 
-    let code = run_with(
+    let code = spawn_fresh_script(
         script.to_str().unwrap(),
         &[stdin.to_str().unwrap().to_string()],
         b"hello",
-    )
-    .unwrap();
+    );
     assert_eq!(code, 7);
     assert_eq!(std::fs::read(&stdin).unwrap(), b"hello");
 }
@@ -75,11 +90,10 @@ fn a_child_that_exits_without_reading_stdin_still_wins() {
     std::fs::write(&script, "#!/bin/sh\nexit 7\n").unwrap();
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
 
-    let code = run_with(
+    let code = spawn_fresh_script(
         script.to_str().unwrap(),
         &["-T".to_string()],
         &vec![b'x'; 128 * 1024],
-    )
-    .unwrap();
+    );
     assert_eq!(code, 7);
 }
