@@ -11,6 +11,12 @@ const KEY_PEM: &str = include_str!(concat!(
     "/../../fixtures/signing/key.pem"
 ));
 
+/// `GET /organizations/moriz/groups/admins` captured from a Chef server.
+const GROUP_ADMINS: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../fixtures/admin/group-admins.json"
+));
+
 fn setup(dir: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
     let key = dir.join("pivotal.pem");
     std::fs::write(&key, KEY_PEM).unwrap();
@@ -73,15 +79,12 @@ async fn group_list_hides_usags_and_sorts_names() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn group_show_is_organization_scoped() {
+async fn group_show_is_organization_scoped_and_reads_the_flat_shape() {
     let server = MockServer::start().await;
+    let fixture: serde_json::Value = serde_json::from_str(GROUP_ADMINS).unwrap();
     Mock::given(method("GET"))
-        .and(path("/organizations/e2e/groups/devs"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "groupname": "devs",
-            "orgname": "e2e",
-            "actors": {"users": ["bob"], "clients": [], "groups": []}
-        })))
+        .and(path("/organizations/e2e/groups/admins"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(fixture))
         .mount(&server)
         .await;
 
@@ -89,13 +92,15 @@ async fn group_show_is_organization_scoped() {
     let (home, key) = setup(dir.path());
 
     mwc(&server, &home, &key)
-        .args(["group", "show", "devs"])
+        .args(["group", "show", "admins"])
         .assert()
         .code(0)
-        .stdout(predicate::str::contains("\"groupname\": \"devs\""));
+        .stdout(predicate::str::contains("\"groupname\": \"admins\""))
+        .stdout(predicate::str::contains("\"users\""))
+        .stdout(predicate::str::contains("\"admin\""));
 
     let requests = server.received_requests().await.unwrap();
-    assert_eq!(wire(&requests), ["GET /organizations/e2e/groups/devs"]);
+    assert_eq!(wire(&requests), ["GET /organizations/e2e/groups/admins"]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -190,7 +195,10 @@ async fn group_add_user_puts_the_merged_actor_lists() {
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "groupname": "admins",
             "orgname": "e2e",
-            "actors": {"users": ["pivotal"], "clients": [], "groups": []}
+            "actors": ["pivotal"],
+            "users": ["pivotal"],
+            "clients": [],
+            "groups": []
         })))
         .mount(&server)
         .await;
@@ -237,7 +245,10 @@ async fn group_add_client_and_group_members_use_their_org_endpoints() {
         .and(path("/organizations/e2e/groups/devs"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "groupname": "devs",
-            "actors": {"users": [], "clients": [], "groups": []}
+            "actors": [],
+            "users": [],
+            "clients": [],
+            "groups": []
         })))
         .mount(&server)
         .await;
@@ -254,7 +265,10 @@ async fn group_add_client_and_group_members_use_their_org_endpoints() {
         .and(path("/organizations/e2e/groups/sysadmins"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "groupname": "sysadmins",
-            "actors": {"users": [], "clients": [], "groups": []}
+            "actors": [],
+            "users": [],
+            "clients": [],
+            "groups": []
         })))
         .mount(&server)
         .await;
@@ -308,7 +322,10 @@ async fn group_add_skips_the_put_when_the_member_is_present() {
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "groupname": "admins",
             "orgname": "e2e",
-            "actors": {"users": ["pivotal", "bob"], "clients": [], "groups": []}
+            "actors": ["pivotal", "bob"],
+            "users": ["pivotal", "bob"],
+            "clients": [],
+            "groups": []
         })))
         .mount(&server)
         .await;
@@ -345,7 +362,10 @@ async fn group_add_failed_put_prints_no_success_line() {
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "groupname": "admins",
             "orgname": "e2e",
-            "actors": {"users": ["pivotal"], "clients": [], "groups": []}
+            "actors": ["pivotal"],
+            "users": ["pivotal"],
+            "clients": [],
+            "groups": []
         })))
         .mount(&server)
         .await;
@@ -389,7 +409,10 @@ async fn group_remove_puts_the_group_without_the_member() {
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "groupname": "admins",
             "orgname": "e2e",
-            "actors": {"users": ["pivotal", "bob"], "clients": [], "groups": []}
+            "actors": ["pivotal", "bob"],
+            "users": ["pivotal", "bob"],
+            "clients": [],
+            "groups": []
         })))
         .mount(&server)
         .await;

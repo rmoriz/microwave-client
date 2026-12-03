@@ -127,18 +127,26 @@ pub enum AclChange {
     Remove,
 }
 
-/// One access control entry. The granular lists win over the legacy combined
-/// `actors` list; empty lists are omitted when the entry is written back.
+/// One access control entry.
+///
+/// The granular representation (`users`/`clients`/`groups`) and the legacy
+/// combined `actors` list are not interchangeable: the server rejects or
+/// silently drops a body that mixes them. `legacy` records which shape the ACE
+/// was read in so [`permission_body`] can write it back unchanged.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Ace {
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub actors: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub users: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub clients: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub groups: Vec<String>,
+    /// Whether this ACE used the legacy combined `actors` list. Granular ACEs
+    /// keep their typed lists; legacy ACEs keep writing `actors` and `groups`.
+    #[serde(skip)]
+    pub legacy: bool,
 }
 
 /// Parse `GET /<type>/<name>/_acl?detail=granular` into permission ACEs.
@@ -167,19 +175,20 @@ fn parse_ace(permission: &str, value: &Value) -> Result<Ace, AdminError> {
         .as_object()
         .ok_or_else(|| invalid_ace(permission, "expected a JSON object"))?;
 
-    let detailed = ["users", "clients", "groups"]
+    let legacy = !["users", "clients", "groups"]
         .iter()
         .any(|key| object.contains_key(*key));
 
     Ok(Ace {
-        actors: if detailed {
-            Vec::new()
-        } else {
+        actors: if legacy {
             read_names(permission, object, "actors")?
+        } else {
+            Vec::new()
         },
         users: read_names(permission, object, "users")?,
         clients: read_names(permission, object, "clients")?,
         groups: read_names(permission, object, "groups")?,
+        legacy,
     })
 }
 
@@ -246,12 +255,14 @@ pub fn remove_member(ace: &mut Ace, kind: MemberType, name: &str) -> bool {
     }
 }
 
-/// The granular list for a member type, falling back to `actors` for servers
-/// that only return the legacy combined list. The fallback is type-agnostic:
-/// writing a granular key into an `actors`-only ACE would make the server drop
-/// the legacy members on the next read.
+/// The list for a member type.
+///
+/// A legacy ACE only knows the combined `actors` list, so every member type
+/// lands there. A granular ACE uses the typed lists; writing a granular key
+/// into an `actors`-only ACE would make the server drop the legacy members on
+/// the next read.
 fn member_list(ace: &mut Ace, kind: MemberType) -> &mut Vec<String> {
-    if uses_actors(ace) {
+    if ace.legacy {
         return &mut ace.actors;
     }
     match kind {
@@ -261,20 +272,38 @@ fn member_list(ace: &mut Ace, kind: MemberType) -> &mut Vec<String> {
     }
 }
 
-fn uses_actors(ace: &Ace) -> bool {
-    !ace.actors.is_empty()
-        && ace.users.is_empty()
-        && ace.clients.is_empty()
-        && ace.groups.is_empty()
-}
-
 /// The `PUT /<type>/<name>/_acl/<perm>` body: `{ "<perm>": <ace> }`.
+///
+/// Knife sends back the shape it read. A granular ACE therefore carries all
+/// four keys, including empty arrays: omitting an empty list is not the same as
+/// sending an empty one, and the server would keep the old members. A legacy
+/// ACE only carries `actors` and `groups`.
 pub fn permission_body(permission: Permission, ace: &Ace) -> Value {
-    let mut body = Map::new();
-    body.insert(
-        permission.as_str().to_string(),
-        serde_json::to_value(ace).expect("an ACE only holds strings"),
+    let mut entry = Map::new();
+    entry.insert(
+        "actors".to_string(),
+        serde_json::to_value(&ace.actors).expect("an ACE only holds strings"),
     );
+    if !ace.legacy {
+        for (key, list) in [
+            ("users", &ace.users),
+            ("clients", &ace.clients),
+            ("groups", &ace.groups),
+        ] {
+            entry.insert(
+                key.to_string(),
+                serde_json::to_value(list).expect("an ACE only holds strings"),
+            );
+        }
+    } else {
+        entry.insert(
+            "groups".to_string(),
+            serde_json::to_value(&ace.groups).expect("an ACE only holds strings"),
+        );
+    }
+
+    let mut body = Map::new();
+    body.insert(permission.as_str().to_string(), Value::Object(entry));
     Value::Object(body)
 }
 
@@ -357,6 +386,7 @@ mod tests {
         let create = parsed.get(&Permission::Create).expect("the create ACE");
 
         assert!(create.actors.is_empty(), "actors must be dropped");
+        assert!(!create.legacy);
         assert_eq!(create.users, ["bob"]);
         assert_eq!(create.clients, ["web1"]);
         assert_eq!(create.groups, ["admins"]);
@@ -369,9 +399,11 @@ mod tests {
         let parsed = parse_acl(&acl).expect("an older ACL");
         let read = parsed.get(&Permission::Read).expect("the read ACE");
 
+        assert!(read.legacy);
         assert_eq!(read.actors, ["pivotal", "web1"]);
         assert!(read.users.is_empty());
         assert!(read.clients.is_empty());
+        assert!(read.groups.is_empty());
     }
 
     #[test]
@@ -383,6 +415,7 @@ mod tests {
 
         assert!(update.actors.is_empty());
         assert!(update.users.is_empty());
+        assert!(!update.legacy);
     }
 
     #[test]
@@ -461,6 +494,7 @@ mod tests {
     fn old_style_aces_grow_their_actors() {
         let mut ace = Ace {
             actors: vec!["pivotal".to_string()],
+            legacy: true,
             ..Ace::default()
         };
 
@@ -474,6 +508,7 @@ mod tests {
     fn a_group_added_to_an_old_style_ace_stays_in_actors() {
         let mut ace = Ace {
             actors: vec!["pivotal".to_string()],
+            legacy: true,
             ..Ace::default()
         };
 
@@ -487,6 +522,7 @@ mod tests {
     fn a_group_removed_from_an_old_style_ace_reports_the_change() {
         let mut ace = Ace {
             actors: vec!["pivotal".to_string(), "admins".to_string()],
+            legacy: true,
             ..Ace::default()
         };
 
@@ -510,15 +546,15 @@ mod tests {
     #[test]
     fn removing_a_member_reports_the_change() {
         let mut ace = Ace {
-            actors: vec!["pivotal".to_string(), "bob".to_string()],
             users: vec!["alice".to_string()],
+            clients: vec!["web1".to_string()],
             ..Ace::default()
         };
 
         assert!(remove_member(&mut ace, MemberType::User, "alice"));
         assert!(ace.users.is_empty());
-        assert!(remove_member(&mut ace, MemberType::User, "bob"));
-        assert_eq!(ace.actors, ["pivotal"]);
+        assert_eq!(ace.clients, ["web1"]);
+        assert!(!remove_member(&mut ace, MemberType::User, "alice"));
     }
 
     #[test]
@@ -650,8 +686,14 @@ mod tests {
         assert!(ObjectType::Nodes.bulk_allowed());
     }
 
+    /// `GET /organizations/moriz/nodes/app100/_acl?detail=granular`.
+    const ACL_NODE: &str = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/admin/acl-node.json"
+    ));
+
     #[test]
-    fn permission_bodies_are_keyed_by_permission() {
+    fn a_granular_permission_body_carries_all_four_lists() {
         let ace = Ace {
             clients: vec!["web1".to_string()],
             ..Ace::default()
@@ -659,11 +701,80 @@ mod tests {
 
         assert_eq!(
             permission_body(Permission::Read, &ace),
-            json!({"read": {"clients": ["web1"]}})
+            json!({"read": {"actors": [], "users": [], "clients": ["web1"], "groups": []}})
         );
         assert_eq!(
             permission_body(Permission::Grant, &Ace::default()),
-            json!({"grant": {}})
+            json!({"grant": {"actors": [], "users": [], "clients": [], "groups": []}})
+        );
+    }
+
+    #[test]
+    fn a_legacy_permission_body_carries_actors_and_groups_only() {
+        let ace = Ace {
+            actors: vec!["pivotal".to_string(), "web1".to_string()],
+            legacy: true,
+            ..Ace::default()
+        };
+
+        assert_eq!(
+            permission_body(Permission::Read, &ace),
+            json!({"read": {"actors": ["pivotal", "web1"], "groups": []}})
+        );
+    }
+
+    #[test]
+    fn a_captured_granular_acl_writes_back_every_key() {
+        let acl: serde_json::Value = serde_json::from_str(ACL_NODE).expect("valid JSON");
+        let parsed = parse_acl(&acl).expect("a captured ACL");
+        let read = parsed.get(&Permission::Read).expect("the read ACE");
+
+        assert!(!read.legacy);
+        assert_eq!(
+            permission_body(Permission::Read, read),
+            json!({"read": {
+                "actors": [],
+                "clients": ["app100.nbg.de.moriz.net"],
+                "groups": ["admins", "clients", "users"],
+                "users": ["admin"]
+            }})
+        );
+    }
+
+    #[test]
+    fn removing_the_last_member_keeps_the_empty_granular_list() {
+        let acl: serde_json::Value = serde_json::from_str(ACL_NODE).expect("valid JSON");
+        let parsed = parse_acl(&acl).expect("a captured ACL");
+        let mut read = parsed.get(&Permission::Read).expect("the read ACE").clone();
+
+        assert!(remove_member(&mut read, MemberType::User, "admin"));
+        assert_eq!(
+            permission_body(Permission::Read, &read),
+            json!({"read": {
+                "actors": [],
+                "clients": ["app100.nbg.de.moriz.net"],
+                "groups": ["admins", "clients", "users"],
+                "users": []
+            }})
+        );
+    }
+
+    #[test]
+    fn a_legacy_acl_writes_back_the_actors_list() {
+        let acl = json!({"read": {"actors": ["pivotal", "web1"]}});
+        let parsed = parse_acl(&acl).expect("a legacy ACL");
+        let mut read = parsed.get(&Permission::Read).expect("the read ACE").clone();
+
+        assert!(read.legacy);
+        assert_eq!(
+            permission_body(Permission::Read, &read),
+            json!({"read": {"actors": ["pivotal", "web1"], "groups": []}})
+        );
+
+        assert!(remove_member(&mut read, MemberType::Client, "web1"));
+        assert_eq!(
+            permission_body(Permission::Read, &read),
+            json!({"read": {"actors": ["pivotal"], "groups": []}})
         );
     }
 

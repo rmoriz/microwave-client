@@ -11,6 +11,18 @@ const KEY_PEM: &str = include_str!(concat!(
     "/../../fixtures/signing/key.pem"
 ));
 
+/// `GET /organizations/moriz/users` captured from a Chef server.
+const ORG_USERS: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../fixtures/admin/org-users.json"
+));
+
+/// `GET /users` captured from a Chef server.
+const ROOT_USERS: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../fixtures/admin/root-users.json"
+));
+
 fn setup(dir: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
     let key = dir.join("pivotal.pem");
     std::fs::write(&key, KEY_PEM).unwrap();
@@ -73,6 +85,71 @@ async fn user_list_is_org_scoped_and_names_only_by_default() {
     assert_eq!(requests.len(), 1);
     assert_eq!(requests[0].url.path(), "/organizations/e2e/users");
     assert_eq!(requests[0].url.query(), None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn user_list_reads_the_array_shape_from_the_organization_endpoint() {
+    let server = MockServer::start().await;
+    let fixture: serde_json::Value = serde_json::from_str(ORG_USERS).unwrap();
+    Mock::given(method("GET"))
+        .and(path("/organizations/e2e/users"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(fixture))
+        .mount(&server)
+        .await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (home, key) = setup(dir.path());
+
+    mwc(&server, &home, &key)
+        .args(["user", "list"])
+        .assert()
+        .code(0)
+        .stdout("admin\n");
+
+    let requests = server.received_requests().await.unwrap();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].url.path(), "/organizations/e2e/users");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn user_list_with_uri_synthesizes_uris_for_the_array_shape() {
+    let server = MockServer::start().await;
+    let fixture: serde_json::Value = serde_json::from_str(ORG_USERS).unwrap();
+    Mock::given(method("GET"))
+        .and(path("/organizations/e2e/users"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(fixture))
+        .mount(&server)
+        .await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (home, key) = setup(dir.path());
+    let expected = format!("admin: {}/organizations/e2e/users/admin\n", server.uri());
+
+    mwc(&server, &home, &key)
+        .args(["user", "list", "-w"])
+        .assert()
+        .code(0)
+        .stdout(expected);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn user_list_reads_the_root_map_shape() {
+    let server = MockServer::start().await;
+    let fixture: serde_json::Value = serde_json::from_str(ROOT_USERS).unwrap();
+    Mock::given(method("GET"))
+        .and(path("/organizations/e2e/users"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(fixture))
+        .mount(&server)
+        .await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (home, key) = setup(dir.path());
+
+    mwc(&server, &home, &key)
+        .args(["user", "list", "-w"])
+        .assert()
+        .code(0)
+        .stdout("admin: https://chef.moriz.net/users/admin\npivotal: https://chef.moriz.net/users/pivotal\n");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -258,6 +335,43 @@ async fn user_create_posts_to_the_root_and_retries_with_api_version_0() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn user_create_reads_the_password_from_stdin_when_prompted() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/users"))
+        .and(body_partial_json(json!({
+            "username": "bob",
+            "email": "bob@example.com",
+            "password": "piped"
+        })))
+        .respond_with(
+            ResponseTemplate::new(201).set_body_json(json!({"uri": "http://chef/users/bob"})),
+        )
+        .mount(&server)
+        .await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (home, key) = setup(dir.path());
+
+    mwc(&server, &home, &key)
+        .args([
+            "user",
+            "create",
+            "bob",
+            "--email",
+            "bob@example.com",
+            "--prompt-for-password",
+        ])
+        .write_stdin("piped\n")
+        .assert()
+        .code(0)
+        .stdout(predicate::str::contains("Created bob"));
+
+    let requests = server.received_requests().await.unwrap();
+    assert_eq!(wire(&requests), ["POST /users"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn user_create_print_after_redacts_the_generated_private_key() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
@@ -437,7 +551,10 @@ async fn user_delete_refuses_an_admin_group_member_without_remove_from_admin_gro
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "groupname": "admins",
             "orgname": "acme",
-            "actors": {"users": ["pivotal", "bob"], "clients": [], "groups": []}
+            "actors": ["pivotal", "bob"],
+            "users": ["pivotal", "bob"],
+            "clients": [],
+            "groups": []
         })))
         .mount(&server)
         .await;
@@ -463,6 +580,28 @@ async fn user_delete_refuses_an_admin_group_member_without_remove_from_admin_gro
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn user_delete_fails_closed_on_a_malformed_organization_list() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/users/bob/organizations"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"organizations": []})))
+        .mount(&server)
+        .await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (home, key) = setup(dir.path());
+
+    mwc(&server, &home, &key)
+        .args(["-y", "user", "delete", "bob"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("neither a list nor null"));
+
+    let requests = server.received_requests().await.unwrap();
+    assert_eq!(wire(&requests), ["GET /users/bob/organizations"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn user_delete_remove_from_admin_groups_precedes_disassociation_and_deletion() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
@@ -477,7 +616,10 @@ async fn user_delete_remove_from_admin_groups_precedes_disassociation_and_deleti
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "groupname": "admins",
             "orgname": "acme",
-            "actors": {"users": ["pivotal", "bob"], "clients": [], "groups": []}
+            "actors": ["pivotal", "bob"],
+            "users": ["pivotal", "bob"],
+            "clients": [],
+            "groups": []
         })))
         .mount(&server)
         .await;
@@ -541,7 +683,10 @@ async fn user_delete_refuses_to_empty_the_admins_group() {
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "groupname": "admins",
             "orgname": "acme",
-            "actors": {"users": ["bob"], "clients": [], "groups": []}
+            "actors": ["bob"],
+            "users": ["bob"],
+            "clients": [],
+            "groups": []
         })))
         .mount(&server)
         .await;
@@ -669,6 +814,47 @@ async fn user_password_puts_the_merged_user_object_with_the_password_and_recover
             "PUT /users/bob"
         ]
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn user_password_reads_the_password_from_stdin_when_prompted() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/users/bob"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "username": "bob",
+            "display_name": "Bob",
+            "email": "bob@example.com"
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("PUT"))
+        .and(path("/users/bob"))
+        .and(body_json(json!({
+            "username": "bob",
+            "display_name": "Bob",
+            "email": "bob@example.com",
+            "password": "piped",
+            "recovery_authentication_enabled": true
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .mount(&server)
+        .await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (home, key) = setup(dir.path());
+
+    mwc(&server, &home, &key)
+        .args(["user", "password", "bob", "--prompt-for-password"])
+        .write_stdin("piped\n")
+        .assert()
+        .code(0)
+        .stdout(predicate::str::contains(
+            "Authentication info updated for bob.",
+        ));
+
+    let requests = server.received_requests().await.unwrap();
+    assert_eq!(wire(&requests), ["GET /users/bob", "PUT /users/bob"]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -956,7 +1142,10 @@ async fn org_user_add_admin_associates_and_adds_both_admin_groups() {
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "groupname": "admins",
             "orgname": "acme",
-            "actors": {"users": ["pivotal"], "clients": [], "groups": []}
+            "actors": ["pivotal"],
+            "users": ["pivotal"],
+            "clients": [],
+            "groups": []
         })))
         .mount(&server)
         .await;
@@ -975,7 +1164,10 @@ async fn org_user_add_admin_associates_and_adds_both_admin_groups() {
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "groupname": "billing-admins",
             "orgname": "acme",
-            "actors": {"users": [], "clients": [], "groups": []}
+            "actors": [],
+            "users": [],
+            "clients": [],
+            "groups": []
         })))
         .mount(&server)
         .await;
@@ -1023,7 +1215,10 @@ async fn org_user_remove_force_removes_admin_groups_then_dissociates() {
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "groupname": "admins",
             "orgname": "acme",
-            "actors": {"users": ["bob", "pivotal"], "clients": [], "groups": []}
+            "actors": ["bob", "pivotal"],
+            "users": ["bob", "pivotal"],
+            "clients": [],
+            "groups": []
         })))
         .mount(&server)
         .await;
@@ -1042,7 +1237,10 @@ async fn org_user_remove_force_removes_admin_groups_then_dissociates() {
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "groupname": "billing-admins",
             "orgname": "acme",
-            "actors": {"users": ["bob"], "clients": [], "groups": []}
+            "actors": ["bob"],
+            "users": ["bob"],
+            "clients": [],
+            "groups": []
         })))
         .mount(&server)
         .await;
@@ -1091,7 +1289,10 @@ async fn org_user_remove_force_refuses_to_empty_the_admins_group() {
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "groupname": "admins",
             "orgname": "acme",
-            "actors": {"users": ["bob"], "clients": [], "groups": []}
+            "actors": ["bob"],
+            "users": ["bob"],
+            "clients": [],
+            "groups": []
         })))
         .mount(&server)
         .await;

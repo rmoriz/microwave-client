@@ -10,7 +10,7 @@ use clap::{Args, Subcommand};
 use serde_json::Value;
 
 use crate::commands::key::{self, KeyArgs};
-use crate::commands::{list_map, print_value, valid_knife_name, CliError, Session};
+use crate::commands::{emit, print_value, valid_knife_name, CliError, Session};
 use crate::editor::{self, EditOptions};
 use crate::exit;
 use microwave_client_admin::group::{group_body, group_path, parse_group, remove_member, Group};
@@ -41,7 +41,7 @@ pub struct ShowArgs {
     pub with_orgs: bool,
 }
 
-#[derive(Debug, Args)]
+#[derive(Args)]
 pub struct CreateArgs {
     pub name: String,
 
@@ -66,6 +66,10 @@ pub struct CreateArgs {
     #[arg(long = "password")]
     pub password: Option<String>,
 
+    /// Read the password from the first line of standard input.
+    #[arg(long = "prompt-for-password")]
+    pub prompt_for_password: bool,
+
     /// Write the generated private key to this file instead of stdout.
     #[arg(short = 'f', long = "file")]
     pub file: Option<PathBuf>,
@@ -81,6 +85,25 @@ pub struct CreateArgs {
     /// Also associate the new user with this organization.
     #[arg(short = 'o', long = "orgname")]
     pub orgname: Option<String>,
+}
+
+impl std::fmt::Debug for CreateArgs {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("CreateArgs")
+            .field("name", &self.name)
+            .field("display_name", &self.display_name)
+            .field("first_name", &self.first_name)
+            .field("last_name", &self.last_name)
+            .field("email", &self.email)
+            .field("password", &self.password.as_ref().map(|_| "<redacted>"))
+            .field("prompt_for_password", &self.prompt_for_password)
+            .field("file", &self.file)
+            .field("user_key", &self.user_key)
+            .field("prevent_keygen", &self.prevent_keygen)
+            .field("orgname", &self.orgname)
+            .finish()
+    }
 }
 
 #[derive(Debug, Args)]
@@ -109,6 +132,10 @@ pub struct PasswordArgs {
     /// The new password. Omit it with --enable-external-auth.
     pub password: Option<String>,
 
+    /// Read the password from the first line of standard input.
+    #[arg(long = "prompt-for-password")]
+    pub prompt_for_password: bool,
+
     /// Disable local recovery authentication (external auth such as LDAP).
     #[arg(long = "enable-external-auth")]
     pub enable_external_auth: bool,
@@ -120,6 +147,7 @@ impl std::fmt::Debug for PasswordArgs {
             .debug_struct("PasswordArgs")
             .field("name", &self.name)
             .field("password", &self.password.as_ref().map(|_| "<redacted>"))
+            .field("prompt_for_password", &self.prompt_for_password)
             .field("enable_external_auth", &self.enable_external_auth)
             .finish()
     }
@@ -219,7 +247,72 @@ async fn list(session: &Session, args: ListArgs) -> Result<(), CliError> {
         let raw = session.api().await?.get_json("users?verbose=true").await?;
         return print_value(session, &raw);
     }
-    list_map(session, "users", args.with_uri).await
+
+    let raw = session.api().await?.get_json("users").await?;
+    let entries = user_entries(&raw, session.config.chef_server_url.as_deref())?;
+    let mut names: Vec<String> = entries.iter().map(|(name, _)| name.clone()).collect();
+    names.sort();
+
+    if args.with_uri {
+        let mut map = serde_json::Map::new();
+        for (name, uri) in &entries {
+            map.insert(name.clone(), Value::String(uri.clone()));
+        }
+        let text: String = names
+            .iter()
+            .map(|name| format!("{name}: {}\n", map[name].as_str().unwrap_or("")))
+            .collect();
+        emit(session, &Value::Object(map), text)
+    } else {
+        let text = if names.is_empty() {
+            String::new()
+        } else {
+            format!("{}\n", names.join("\n"))
+        };
+        emit(
+            session,
+            &Value::Array(names.into_iter().map(Value::String).collect()),
+            text,
+        )
+    }
+}
+
+/// Split either `/users` response shape into `(name, uri)` pairs.
+///
+/// The root endpoint returns `{"name": "uri"}`. Older servers and the
+/// organization endpoint return `[{"user": {"username": "name"}}]`, which has
+/// no URI; knife synthesizes one from the server URL.
+fn user_entries(
+    value: &Value,
+    server_url: Option<&str>,
+) -> Result<Vec<(String, String)>, CliError> {
+    match value {
+        Value::Object(users) => Ok(users
+            .iter()
+            .map(|(name, uri)| (name.clone(), uri.as_str().unwrap_or("").to_string()))
+            .collect()),
+        Value::Array(users) => {
+            let base = server_url.unwrap_or("").trim_end_matches('/');
+            users
+                .iter()
+                .map(|item| {
+                    let name = item
+                        .get("user")
+                        .and_then(|user| user.get("username"))
+                        .and_then(Value::as_str)
+                        .ok_or_else(|| {
+                            CliError::Message(
+                                "GET users returned an entry without user.username".to_string(),
+                            )
+                        })?;
+                    Ok((name.to_string(), format!("{base}/users/{name}")))
+                })
+                .collect()
+        }
+        _ => Err(CliError::Message(
+            "GET users returned neither a map nor a list".to_string(),
+        )),
+    }
 }
 
 async fn show(session: &Session, args: ShowArgs) -> Result<(), CliError> {
@@ -232,7 +325,7 @@ async fn show(session: &Session, args: ShowArgs) -> Result<(), CliError> {
             object.insert(
                 "organizations".to_string(),
                 Value::Array(
-                    organization_names(&organizations)
+                    organization_names(&organizations)?
                         .into_iter()
                         .map(Value::String)
                         .collect(),
@@ -254,9 +347,15 @@ async fn create(session: &Session, args: CreateArgs) -> Result<(), CliError> {
         Some(org) => Some(valid_knife_name("organization", org)?),
         None => None,
     };
-    let password = args.password.as_deref().ok_or_else(|| {
-        CliError::Message("You must provide a password with --password".to_string())
-    })?;
+    let password = match (args.password.as_deref(), args.prompt_for_password) {
+        (Some(password), _) => password.to_string(),
+        (None, true) => read_prompted_password()?,
+        (None, false) => {
+            return Err(CliError::Message(
+                "You must provide a password with --password or --prompt-for-password".to_string(),
+            ))
+        }
+    };
     if let Some(path) = &args.file {
         key::check_writable(path)?;
     }
@@ -273,7 +372,7 @@ async fn create(session: &Session, args: CreateArgs) -> Result<(), CliError> {
         first_name: args.first_name.as_deref(),
         last_name: args.last_name.as_deref(),
         email: &args.email,
-        password: Some(password),
+        password: Some(&password),
         create_key: !args.prevent_keygen && public_key.is_none(),
         public_key: public_key.as_deref(),
     });
@@ -355,7 +454,7 @@ async fn delete(session: &Session, args: DeleteArgs) -> Result<(), CliError> {
     let root = session.root_api().await?;
     if !args.no_disassociate_user {
         let organizations = root.get_json(&user_organizations_path(name)).await?;
-        let orgs = organization_names(&organizations);
+        let orgs = organization_names(&organizations)?;
         if !orgs.is_empty() {
             let (admin_orgs, empty_orgs, groups) = admin_memberships(session, &orgs, name).await?;
 
@@ -443,12 +542,17 @@ fn empty_admin_group_message(name: &str, orgs: &[String]) -> String {
 
 async fn password(session: &Session, args: PasswordArgs) -> Result<(), CliError> {
     let name = valid_user_name(&args.name)?;
-    if args.enable_external_auth && args.password.is_some() {
+    let password = match (args.password.as_deref(), args.prompt_for_password) {
+        (Some(password), _) => Some(password.to_string()),
+        (None, true) if !args.enable_external_auth => Some(read_prompted_password()?),
+        (None, _) => None,
+    };
+    if args.enable_external_auth && password.is_some() {
         return Err(CliError::Message(
             "Note that --enable-external-auth cannot be passed with a password".to_string(),
         ));
     }
-    if !args.enable_external_auth && args.password.is_none() {
+    if !args.enable_external_auth && password.is_none() {
         return Err(CliError::Message(
             "You must pass two arguments: USER and PASSWORD, or --enable-external-auth".to_string(),
         ));
@@ -465,7 +569,7 @@ async fn password(session: &Session, args: PasswordArgs) -> Result<(), CliError>
     let object = user
         .as_object_mut()
         .ok_or_else(|| CliError::Message(format!("GET {path} did not return a JSON object")))?;
-    let fields = password_body(args.password.as_deref(), !args.enable_external_auth);
+    let fields = password_body(password.as_deref(), !args.enable_external_auth);
     for (key, value) in fields.as_object().expect("password_body is an object") {
         object.insert(key.clone(), value.clone());
     }
@@ -650,23 +754,53 @@ fn valid_user_names(names: &[String]) -> Result<Vec<&str>, CliError> {
     names.iter().map(|name| valid_user_name(name)).collect()
 }
 
-fn organization_names(value: &Value) -> Vec<String> {
-    value
-        .as_array()
-        .map(|organizations| {
-            organizations
-                .iter()
-                .filter_map(|organization| {
-                    organization
-                        .get("organization")
-                        .and_then(|organization| organization.get("name"))
-                        .or_else(|| organization.get("name"))
-                        .and_then(Value::as_str)
-                        .map(str::to_string)
-                })
-                .collect()
+/// Read one line from standard input and drop only the line terminator.
+fn read_prompted_password() -> Result<String, CliError> {
+    use std::io::BufRead;
+
+    let mut password = String::new();
+    std::io::stdin()
+        .lock()
+        .read_line(&mut password)
+        .map_err(|error| CliError::Message(format!("could not read the password: {error}")))?;
+    let password = password
+        .trim_end_matches('\n')
+        .trim_end_matches('\r')
+        .to_string();
+    if password.is_empty() {
+        return Err(CliError::Message(
+            "The password read from stdin is empty".to_string(),
+        ));
+    }
+    Ok(password)
+}
+
+/// The organization names from `GET /users/USER/organizations`.
+///
+/// A missing membership list is `null` or `[]`. Anything else is an error: an
+/// empty answer here would skip both the admin-group guard and disassociation
+/// in `user delete`.
+fn organization_names(value: &Value) -> Result<Vec<String>, CliError> {
+    let organizations = match value {
+        Value::Null => return Ok(Vec::new()),
+        Value::Array(organizations) => organizations,
+        _ => {
+            return Err(CliError::Message(
+                "GET users/USER/organizations returned neither a list nor null".to_string(),
+            ))
+        }
+    };
+    Ok(organizations
+        .iter()
+        .filter_map(|organization| {
+            organization
+                .get("organization")
+                .and_then(|organization| organization.get("name"))
+                .or_else(|| organization.get("name"))
+                .and_then(Value::as_str)
+                .map(str::to_string)
         })
-        .unwrap_or_default()
+        .collect())
 }
 
 /// The Knife name rule, minus the paths that would escape the `users` segment.
@@ -676,13 +810,16 @@ fn valid_user_name(name: &str) -> Result<&str, CliError> {
 
 #[cfg(test)]
 mod tests {
-    use super::PasswordArgs;
+    use serde_json::json;
+
+    use super::{organization_names, user_entries, CreateArgs, PasswordArgs};
 
     #[test]
     fn password_args_debug_redacts_the_password() {
         let args = PasswordArgs {
             name: "bob".to_string(),
             password: Some("hunter2".to_string()),
+            prompt_for_password: false,
             enable_external_auth: false,
         };
 
@@ -691,5 +828,82 @@ mod tests {
         assert!(!rendered.contains("hunter2"), "{rendered}");
         assert!(rendered.contains("<redacted>"), "{rendered}");
         assert!(rendered.contains("bob"), "{rendered}");
+    }
+
+    #[test]
+    fn create_args_debug_redacts_the_password() {
+        let args = CreateArgs {
+            name: "bob".to_string(),
+            display_name: None,
+            first_name: None,
+            last_name: None,
+            email: "bob@example.com".to_string(),
+            password: Some("hunter2".to_string()),
+            prompt_for_password: false,
+            file: None,
+            user_key: None,
+            prevent_keygen: false,
+            orgname: None,
+        };
+
+        let rendered = format!("{args:?}");
+
+        assert!(!rendered.contains("hunter2"), "{rendered}");
+        assert!(rendered.contains("<redacted>"), "{rendered}");
+        assert!(rendered.contains("bob@example.com"), "{rendered}");
+    }
+
+    #[test]
+    fn organization_names_accepts_null_and_an_empty_list() {
+        assert_eq!(
+            organization_names(&json!(null)).unwrap(),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            organization_names(&json!([])).unwrap(),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn organization_names_fails_closed_on_other_shapes() {
+        for value in [json!({}), json!("acme"), json!(1)] {
+            let error = organization_names(&value).expect_err("not a membership list");
+            assert!(
+                error.to_string().contains("neither a list nor null"),
+                "{error}"
+            );
+        }
+    }
+
+    #[test]
+    fn user_entries_reads_the_root_map_shape() {
+        let entries = user_entries(
+            &json!({"admin": "https://chef/users/admin"}),
+            Some("https://chef/organizations/e2e"),
+        )
+        .expect("a map");
+
+        assert_eq!(
+            entries,
+            [("admin".to_string(), "https://chef/users/admin".to_string())]
+        );
+    }
+
+    #[test]
+    fn user_entries_synthesizes_uris_for_the_array_shape() {
+        let entries = user_entries(
+            &json!([{"user": {"username": "admin"}}]),
+            Some("https://chef/organizations/e2e/"),
+        )
+        .expect("a list");
+
+        assert_eq!(
+            entries,
+            [(
+                "admin".to_string(),
+                "https://chef/organizations/e2e/users/admin".to_string()
+            )]
+        );
     }
 }

@@ -104,7 +104,12 @@ async fn acl_add_client_puts_the_permission_body() {
     Mock::given(method("PUT"))
         .and(path("/organizations/e2e/nodes/web1/_acl/read"))
         .and(body_json(json!({
-            "read": {"users": ["pivotal"], "clients": ["web1"]}
+            "read": {
+                "actors": [],
+                "users": ["pivotal"],
+                "clients": ["web1"],
+                "groups": []
+            }
         })))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "read": {"users": ["pivotal"], "clients": ["web1"]}
@@ -192,7 +197,12 @@ async fn acl_add_applies_every_requested_permission() {
                 "/organizations/e2e/nodes/web1/_acl/{permission}"
             )))
             .and(body_json(json!({
-                permission: {"users": ["pivotal"], "clients": ["web1"]}
+                permission: {
+                    "actors": [],
+                    "users": ["pivotal"],
+                    "clients": ["web1"],
+                    "groups": []
+                }
             })))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
             .mount(&server)
@@ -249,6 +259,52 @@ async fn acl_add_refuses_user_members_before_any_request() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn acl_remove_from_a_legacy_ace_writes_actors_and_groups() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/organizations/e2e/clients/web1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"clientname": "web1"})))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/organizations/e2e/nodes/web1/_acl"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "read": {"actors": ["pivotal", "web1"]}
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("PUT"))
+        .and(path("/organizations/e2e/nodes/web1/_acl/read"))
+        .and(body_json(json!({
+            "read": {"actors": ["pivotal"], "groups": []}
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .mount(&server)
+        .await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (home, key) = setup(dir.path());
+
+    mwc(&server, &home, &key)
+        .args(["acl", "remove", "client", "web1", "nodes", "web1", "read"])
+        .assert()
+        .code(0)
+        .stdout(predicate::str::contains(
+            "Removing 'web1' from 'read' ACE of 'web1'",
+        ));
+
+    let requests = server.received_requests().await.unwrap();
+    assert_eq!(
+        wire(&requests),
+        [
+            "GET /organizations/e2e/clients/web1",
+            "GET /organizations/e2e/nodes/web1/_acl",
+            "PUT /organizations/e2e/nodes/web1/_acl/read"
+        ]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn acl_remove_user_puts_the_users_list() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
@@ -266,7 +322,12 @@ async fn acl_remove_user_puts_the_users_list() {
     Mock::given(method("PUT"))
         .and(path("/organizations/e2e/nodes/web1/_acl/read"))
         .and(body_json(json!({
-            "read": {"users": ["pivotal"], "clients": ["web1"]}
+            "read": {
+                "actors": [],
+                "users": ["pivotal"],
+                "clients": ["web1"],
+                "groups": []
+            }
         })))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
         .mount(&server)
@@ -466,7 +527,12 @@ async fn acl_bulk_add_modifies_each_selected_object() {
         Mock::given(method("PUT"))
             .and(path(format!("/organizations/e2e/nodes/{name}/_acl/create")))
             .and(body_json(json!({
-                "create": {"users": ["pivotal"], "clients": ["web1"]}
+                "create": {
+                    "actors": [],
+                    "users": ["pivotal"],
+                    "clients": ["web1"],
+                    "groups": []
+                }
             })))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
             .mount(&server)

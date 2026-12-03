@@ -30,6 +30,14 @@ pub struct Group {
 
 /// Parse `GET /groups/<name>` and keep the organization name when the server
 /// sends it.
+///
+/// Chef and Cinc return the membership as top-level `users`, `clients` and
+/// `groups` arrays, next to a redundant flat `actors` array. The write body
+/// still nests the three lists under `actors` (see [`group_body`]).
+///
+/// At least one membership key must be present. A response without any of them
+/// is rejected instead of treated as an empty group: writing that group back
+/// would wipe its members.
 pub fn parse_group(value: &Value) -> Result<Group, AdminError> {
     let object = value
         .as_object()
@@ -47,33 +55,30 @@ pub fn parse_group(value: &Value) -> Result<Group, AdminError> {
         Some(_) => return Err(invalid("orgname", "expected a string")),
     };
 
-    let actors = match object.get("actors") {
-        None | Some(Value::Null) => Actors::default(),
-        Some(actors) => parse_actors(actors)?,
-    };
+    if !["users", "clients", "groups"]
+        .iter()
+        .any(|key| object.contains_key(*key))
+    {
+        return Err(invalid(
+            "group",
+            "expected users, clients or groups membership lists",
+        ));
+    }
 
     Ok(Group {
         groupname,
         orgname,
-        actors,
-    })
-}
-
-fn parse_actors(value: &Value) -> Result<Actors, AdminError> {
-    let object = value
-        .as_object()
-        .ok_or_else(|| invalid("actors", "expected a JSON object"))?;
-
-    Ok(Actors {
-        users: read_names(object, "users")?,
-        clients: read_names(object, "clients")?,
-        groups: read_names(object, "groups")?,
+        actors: Actors {
+            users: read_names(object, "users")?,
+            clients: read_names(object, "clients")?,
+            groups: read_names(object, "groups")?,
+        },
     })
 }
 
 fn read_names(object: &Map<String, Value>, key: &str) -> Result<Vec<String>, AdminError> {
     match object.get(key) {
-        None | Some(Value::Null) => Ok(Vec::new()),
+        None => Ok(Vec::new()),
         Some(Value::Array(items)) => items
             .iter()
             .map(|item| {
@@ -185,16 +190,21 @@ mod tests {
         }
     }
 
+    /// `GET /organizations/moriz/groups/admins` captured from a Chef server.
+    const GROUP_ADMINS: &str = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/admin/group-admins.json"
+    ));
+
     #[test]
-    fn parse_group_keeps_orgname_and_actors() {
+    fn parse_group_reads_the_top_level_membership_lists() {
         let parsed = parse_group(&json!({
             "groupname": "admins",
             "orgname": "acme",
-            "actors": {
-                "users": ["pivotal"],
-                "clients": ["web1"],
-                "groups": ["devs"]
-            }
+            "actors": ["pivotal", "web1", "devs"],
+            "users": ["pivotal"],
+            "clients": ["web1"],
+            "groups": ["devs"]
         }))
         .expect("a group");
 
@@ -213,8 +223,28 @@ mod tests {
     }
 
     #[test]
-    fn parse_group_defaults_missing_orgname_and_actor_lists() {
-        let parsed = parse_group(&json!({"groupname": "devs", "actors": {}})).expect("a group");
+    fn parse_group_reads_a_captured_server_response() {
+        let value: serde_json::Value = serde_json::from_str(GROUP_ADMINS).expect("valid JSON");
+        let parsed = parse_group(&value).expect("a captured group");
+
+        assert_eq!(
+            parsed,
+            Group {
+                groupname: "admins".to_string(),
+                orgname: Some("moriz".to_string()),
+                actors: Actors {
+                    users: vec!["admin".to_string()],
+                    clients: Vec::new(),
+                    groups: Vec::new(),
+                },
+            }
+        );
+    }
+
+    #[test]
+    fn parse_group_defaults_missing_orgname_and_membership_keys() {
+        let parsed = parse_group(&json!({"groupname": "devs", "users": [], "clients": []}))
+            .expect("a group");
 
         assert_eq!(parsed.orgname, None);
         assert!(parsed.actors.users.is_empty());
@@ -223,11 +253,29 @@ mod tests {
     }
 
     #[test]
-    fn parse_group_accepts_a_null_orgname_and_missing_actors() {
-        let parsed = parse_group(&json!({"groupname": "devs", "orgname": null})).expect("a group");
+    fn parse_group_accepts_a_null_orgname() {
+        let parsed = parse_group(&json!({"groupname": "devs", "orgname": null, "groups": []}))
+            .expect("a group");
 
         assert_eq!(parsed.orgname, None);
         assert_eq!(parsed.actors, Actors::default());
+    }
+
+    #[test]
+    fn parse_group_fails_closed_without_membership_lists() {
+        // A nested `actors` object is the write body, not the read shape: an
+        // empty group defaulted from it could wipe the membership on a PUT.
+        for value in [
+            json!({"groupname": "devs"}),
+            json!({"groupname": "devs", "actors": {"users": ["bob"]}}),
+            json!({"groupname": "devs", "actors": []}),
+        ] {
+            let error = parse_group(&value).expect_err("no membership lists");
+            assert!(
+                matches!(error, AdminError::InvalidValue { ref field, .. } if field == "group"),
+                "{error:?}"
+            );
+        }
     }
 
     #[test]
@@ -251,17 +299,17 @@ mod tests {
             "{error:?}"
         );
 
-        let error = parse_group(&json!({"groupname": "devs", "actors": []}))
-            .expect_err("actors must be an object");
+        let error = parse_group(&json!({"groupname": "devs", "users": [1]}))
+            .expect_err("member names must be strings");
         assert!(
-            matches!(error, AdminError::InvalidValue { ref field, .. } if field == "actors"),
+            matches!(error, AdminError::InvalidValue { ref field, .. } if field == "users"),
             "{error:?}"
         );
 
-        let error = parse_group(&json!({"groupname": "devs", "actors": {"users": [1]}}))
-            .expect_err("actor names must be strings");
+        let error = parse_group(&json!({"groupname": "devs", "clients": "web1"}))
+            .expect_err("membership lists must be arrays");
         assert!(
-            matches!(error, AdminError::InvalidValue { ref field, .. } if field == "users"),
+            matches!(error, AdminError::InvalidValue { ref field, .. } if field == "clients"),
             "{error:?}"
         );
     }
@@ -328,17 +376,20 @@ mod tests {
     }
 
     #[test]
-    fn group_body_round_trips() {
+    fn group_body_keeps_the_nested_actors_put_shape() {
         let group = admins();
         let body = group_body(&group);
 
         assert_eq!(body["groupname"], "admins");
         assert_eq!(body["orgname"], "acme");
         assert_eq!(
-            body["actors"],
-            json!({"users": ["pivotal"], "clients": [], "groups": []})
+            body,
+            json!({
+                "groupname": "admins",
+                "orgname": "acme",
+                "actors": {"users": ["pivotal"], "clients": [], "groups": []}
+            })
         );
-        assert_eq!(parse_group(&body).expect("a group body"), group);
     }
 
     #[test]

@@ -23,10 +23,10 @@ use microwave_client_api::{ApiClient, ApiError};
 #[derive(Debug, Args)]
 pub struct AddArgs {
     /// The organization to add the user to.
-    pub org: String,
+    pub organization: String,
 
     /// The user to add.
-    pub user: String,
+    pub username: String,
 
     /// Also add the user to the admins and billing-admins groups.
     #[arg(short = 'a', long = "admin")]
@@ -36,10 +36,10 @@ pub struct AddArgs {
 #[derive(Debug, Args)]
 pub struct RemoveArgs {
     /// The organization to remove the user from.
-    pub org: String,
+    pub organization: String,
 
     /// The user to remove.
-    pub user: String,
+    pub username: String,
 
     /// Remove the user from the admins and billing-admins groups first.
     #[arg(
@@ -77,8 +77,8 @@ pub async fn run(session: &Session, command: OrgCommand) -> Result<(), CliError>
 }
 
 async fn add(session: &Session, args: AddArgs) -> Result<(), CliError> {
-    let org = valid_knife_name("organization", &args.org)?;
-    let user = valid_knife_name("user", &args.user)?;
+    let org = valid_knife_name("organization", &args.organization)?;
+    let user = valid_knife_name("user", &args.username)?;
 
     let root = session.root_api().await?;
     associate(root, org, user).await?;
@@ -93,8 +93,8 @@ async fn add(session: &Session, args: AddArgs) -> Result<(), CliError> {
 }
 
 async fn remove(session: &Session, args: RemoveArgs) -> Result<(), CliError> {
-    let org = valid_knife_name("organization", &args.org)?;
-    let user = valid_knife_name("user", &args.user)?;
+    let org = valid_knife_name("organization", &args.organization)?;
+    let user = valid_knife_name("user", &args.username)?;
     if !session.confirm(
         &format!("Do you really want to remove user {user} from organization {org}?"),
         false,

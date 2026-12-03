@@ -375,3 +375,31 @@ fn version_line() -> String {
         KNIFE_COMPAT_VERSION
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use clap::Parser;
+
+    use super::{Cli, Commands};
+    use crate::commands::org::OrgUserCommand;
+
+    #[test]
+    fn a_global_user_flag_is_accepted_after_org_user_positionals() {
+        let cli =
+            Cli::try_parse_from(["mwc", "org", "user", "add", "acme", "bob", "-u", "pivotal"])
+                .expect("the positional ids must not collide with the global --user");
+
+        let Some(Commands::Org { command }) = cli.command else {
+            panic!("expected an org command");
+        };
+        let crate::commands::org::OrgCommand::User {
+            command: OrgUserCommand::Add(args),
+        } = command
+        else {
+            panic!("expected org user add");
+        };
+        assert_eq!(args.organization, "acme");
+        assert_eq!(args.username, "bob");
+        assert_eq!(cli.global.user.as_deref(), Some("pivotal"));
+    }
+}
