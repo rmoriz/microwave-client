@@ -104,7 +104,12 @@ fn checksum(path: &Path) -> Result<String, CookbookError> {
         path: path.to_path_buf(),
         source,
     })?;
-    Ok(format!("{:x}", Md5::digest(&bytes)))
+    Ok(hex(Md5::digest(&bytes).as_slice()))
+}
+
+/// The lowercase MD5 hex Chef uses for manifest checksums.
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 fn record_name(relative: &str) -> (String, String) {

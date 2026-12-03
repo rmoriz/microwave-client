@@ -4,10 +4,7 @@ use microwave_client_auth::{
     CanonicalRequest,
 };
 use rsa::pkcs1v15::{Signature, VerifyingKey};
-use rsa::pkcs8::EncodePrivateKey;
-use rsa::rand_core::OsRng;
 use rsa::signature::Verifier;
-use rsa::RsaPrivateKey;
 use serde_json::Value;
 use sha2::Sha256;
 
@@ -19,6 +16,25 @@ const KEY_PKCS8_PEM: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../fixtures/signing/key-pkcs8.pem"
 ));
+
+/// A real 1024-bit key: the size check must reject it without the test
+/// generating one at run time.
+const SMALL_KEY_PEM: &str = "-----BEGIN PRIVATE KEY-----\n\
+MIICdgIBADANBgkqhkiG9w0BAQEFAASCAmAwggJcAgEAAoGBAKgvvA6SjEdjte59\n\
+G0gWheXKiIyRK9t0LKByPDdB0MQ2tJU4V1oVrG1ugh+m+fMmHk3jHoYB3dqi8IrN\n\
+Mk+fNX95a3XCYck02xmJ97KeE7i9Nm3gAifIGRkS3Z4xnKx5GMlOlnjf0DS76Pzs\n\
+2QyXp1961D1JDxQZ3vXDJSzSqw8jAgMBAAECgYB2i/7v/pfmEgBAs+ow679Bc3rA\n\
+KetR6hcymJKdGEUAqNasf2QC2VgKYmRRzy5LFskxeS8godwwqb0G+Q/HU58usHCU\n\
+7TqCssIRhW5zKHjII3xG2T9ozorQ2QZoC6gunF10wQGyrewjxCTM2Ztxm0EvlkUN\n\
+JEN1tcZRM74KKJPSIQJBAM+CeY8GGWpVVRh6WZrDxMAW46p9BrB9UUMs+OmQQHfR\n\
+4m7cicDYd5282NBO3fHSblgG5GKNDYQ6FI092rRWoOsCQQDPfOOyFMM2unUqGYkq\n\
+nYvvABJJQjd7RnCBhVjIDYSHuMT9D/TR8U/ab9WxLngSx7QOhsqwe5BnRQ5JoCzU\n\
+W3ypAkBP4r0FcKWsJ/nAmKmSSTefc7Bl3AgNPdFg+RlCYYRQHH79iu2FTlCOaztU\n\
+xmfvRsGwJccaoY7IjsuGrH9b2dXNAkBMFNBtOT3HsKFLuadZUAHCtnT+FeDAPDj+\n\
+1UWTvZkuJytcW+B6pxCP2VgzKwXuZPn6JaTnB7gQlfrCNpCZoZ5ZAkEAusCFqzaW\n\
+mI+biV2Dw/ywo4fVSKoINm25f4ViWFHSp/qpB2C9V6DMURDfd/MFHjHUjfzGNmQ4\n\
+MkJ6TY2CESLvuw==\n\
+-----END PRIVATE KEY-----\n";
 const CASES: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../fixtures/signing/cases.json"
@@ -166,12 +182,7 @@ fn rejects_encrypted_and_small_keys() {
     let error = load_private_key(encrypted).unwrap_err();
     assert!(error.to_string().contains("encrypted"), "{error}");
 
-    let small = RsaPrivateKey::new(&mut OsRng, 1024).unwrap();
-    let pem = small
-        .to_pkcs8_pem(rsa::pkcs8::LineEnding::LF)
-        .unwrap()
-        .to_string();
-    let error = load_private_key(&pem).unwrap_err();
+    let error = load_private_key(SMALL_KEY_PEM).unwrap_err();
     assert!(error.to_string().contains("2048"), "{error}");
 }
 
