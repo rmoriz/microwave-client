@@ -21,6 +21,7 @@ pub use key::Actor;
 pub use name::{valid_name, MemberType};
 pub use org::{
     acceptance, association_request, association_request_path, association_requests_path,
+    invite_path, invites_path,
 };
 pub use user::{
     create_body, password_body, user_organizations_path, user_path, version_rejected, NewUser,

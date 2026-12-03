@@ -9,6 +9,7 @@ use crate::commands::key::{self, KeyArgs};
 use crate::commands::{emit, list_map, CliError, Session};
 use crate::editor::{self, EditOptions};
 use crate::model::client::Client;
+use microwave_client_admin::Actor;
 use microwave_client_api::url::object_path;
 
 #[derive(Debug, Args)]
@@ -86,7 +87,7 @@ pub async fn run(session: &Session, command: ClientCommand) -> Result<(), CliErr
             .await
         }
         ClientCommand::Delete(args) => delete(session, &args.name).await,
-        ClientCommand::Key(args) => key::run(session, args).await,
+        ClientCommand::Key(args) => key::run(session, Actor::Client, args).await,
     }
 }
 

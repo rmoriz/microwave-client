@@ -9,15 +9,16 @@ use std::path::PathBuf;
 use clap::{Args, Subcommand};
 use serde_json::Value;
 
-use crate::commands::key;
+use crate::commands::key::{self, KeyArgs};
 use crate::commands::{list_map, print_value, valid_knife_name, CliError, Session};
 use crate::editor::{self, EditOptions};
 use crate::exit;
 use microwave_client_admin::group::{group_body, group_path, parse_group, remove_member, Group};
+use microwave_client_admin::org::{association_request, invite_path, invites_path};
 use microwave_client_admin::user::{
     create_body, password_body, user_organizations_path, user_path, version_rejected, NewUser,
 };
-use microwave_client_admin::MemberType;
+use microwave_client_admin::{Actor, MemberType};
 use microwave_client_api::{redact_secrets, ApiError};
 
 #[derive(Debug, Args)]
@@ -140,6 +141,40 @@ pub struct DissociateArgs {
     pub names: Vec<String>,
 }
 
+#[derive(Debug, Args)]
+pub struct InviteArgs {
+    #[command(subcommand)]
+    pub command: InviteCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum InviteCommand {
+    /// List pending invitations for the configured organization.
+    List,
+    /// Invite users to the configured organization.
+    Add(InviteAddArgs),
+    /// Rescind pending invitations.
+    Rescind(InviteRescindArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct InviteAddArgs {
+    /// The users to invite.
+    #[arg(value_name = "USERNAME")]
+    pub names: Vec<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct InviteRescindArgs {
+    /// The users whose invitations to rescind.
+    #[arg(value_name = "USERNAME")]
+    pub names: Vec<String>,
+
+    /// Rescind every pending invitation.
+    #[arg(short = 'a', long = "all")]
+    pub all: bool,
+}
+
 #[derive(Debug, Subcommand)]
 pub enum UserCommand {
     /// List the users of the configured organization.
@@ -158,6 +193,10 @@ pub enum UserCommand {
     Reregister(ReregisterArgs),
     /// Remove users from the configured organization.
     Dissociate(DissociateArgs),
+    /// Manage a user's keys.
+    Key(KeyArgs),
+    /// Manage organization invitations.
+    Invite(InviteArgs),
 }
 
 pub async fn run(session: &Session, command: UserCommand) -> Result<(), CliError> {
@@ -170,6 +209,8 @@ pub async fn run(session: &Session, command: UserCommand) -> Result<(), CliError
         UserCommand::Password(args) => password(session, args).await,
         UserCommand::Reregister(args) => reregister(session, args).await,
         UserCommand::Dissociate(args) => dissociate(session, args).await,
+        UserCommand::Key(args) => key::run(session, Actor::User, args).await,
+        UserCommand::Invite(args) => invite(session, args).await,
     }
 }
 
@@ -494,6 +535,119 @@ async fn dissociate(session: &Session, args: DissociateArgs) -> Result<(), CliEr
         println!("Dissociated {name}.");
     }
     Ok(())
+}
+
+async fn invite(session: &Session, args: InviteArgs) -> Result<(), CliError> {
+    match args.command {
+        InviteCommand::List => invite_list(session).await,
+        InviteCommand::Add(args) => invite_add(session, args).await,
+        InviteCommand::Rescind(args) => invite_rescind(session, args).await,
+    }
+}
+
+async fn invite_list(session: &Session) -> Result<(), CliError> {
+    let raw = session.api().await?.get_json(&invites_path()).await?;
+    let mut lines = String::new();
+    if let Some(requests) = raw.as_array() {
+        for request in requests {
+            if let Some(username) = request.get("username").and_then(Value::as_str) {
+                lines.push_str(username);
+                lines.push('\n');
+            }
+        }
+    }
+    match session.ui.format {
+        crate::cli::OutputFormat::Summary => print!("{lines}"),
+        format => print!("{}", crate::render::output(format, &raw)?),
+    }
+    Ok(())
+}
+
+async fn invite_add(session: &Session, args: InviteAddArgs) -> Result<(), CliError> {
+    if args.names.is_empty() {
+        return Err(CliError::Message(
+            "You must specify a username.".to_string(),
+        ));
+    }
+    let names = valid_user_names(&args.names)?;
+    let api = session.api().await?;
+    for name in &names {
+        api.post_json(&invites_path(), &association_request(name))
+            .await?;
+    }
+    Ok(())
+}
+
+async fn invite_rescind(session: &Session, args: InviteRescindArgs) -> Result<(), CliError> {
+    if args.names.is_empty() && !args.all {
+        return Err(CliError::Message(
+            "You must specify a username.".to_string(),
+        ));
+    }
+    // `--all` ignores the names, so do not reject them either.
+    let names = if args.all {
+        Vec::new()
+    } else {
+        valid_user_names(&args.names)?
+    };
+
+    // Confirm before the lookup: a declined prompt must not touch the server.
+    let prompt = if args.all {
+        "Are you sure you want to rescind all association requests".to_string()
+    } else {
+        format!(
+            "Are you sure you want to rescind the association requests for: {}",
+            names.join(", ")
+        )
+    };
+    if !session.confirm(&prompt, false)? {
+        return Err(CliError::Exit(exit::ERROR, String::new()));
+    }
+
+    let api = session.api().await?;
+    let raw = api.get_json(&invites_path()).await?;
+    let pending = pending_invites(&raw);
+    if args.all {
+        for (_, id) in &pending {
+            api.delete(&invite_path(id)).await?;
+        }
+        return Ok(());
+    }
+
+    for name in &names {
+        let Some((_, id)) = pending
+            .iter()
+            .find(|(username, _)| username.as_str() == *name)
+        else {
+            return Err(CliError::Message(format!(
+                "No association request for {name}."
+            )));
+        };
+        api.delete(&invite_path(id)).await?;
+    }
+    Ok(())
+}
+
+/// `(username, id)` for each pending association request, in server order.
+fn pending_invites(value: &Value) -> Vec<(String, String)> {
+    value
+        .as_array()
+        .map(|requests| {
+            requests
+                .iter()
+                .filter_map(|request| {
+                    Some((
+                        request.get("username")?.as_str()?.to_string(),
+                        request.get("id")?.as_str()?.to_string(),
+                    ))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn valid_user_names(names: &[String]) -> Result<Vec<&str>, CliError> {
+    names.iter().map(|name| valid_user_name(name)).collect()
 }
 
 fn organization_names(value: &Value) -> Vec<String> {

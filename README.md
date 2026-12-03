@@ -154,6 +154,7 @@ credentials profile. A malformed file fails with its path.
 | `role` | `list`, `show`, `create`, `edit`, `from file`, `delete`, `run_list add/remove/set/clear` |
 | `environment` | `list`, `show`, `create`, `edit`, `from file`, `delete` |
 | `client` | `list`, `show`, `create`, `edit`, `delete`, `key list/show/create/delete/edit` |
+| `user` | `list`, `show`, `create`, `edit`, `delete`, `password`, `reregister`, `dissociate`, `key list/show/create/delete/edit`, `invite list/add/rescind` |
 | `data bag` | `list`, `show`, `create`, `edit`, `from file`, `delete`; encrypted items with `--secret`/`--secret-file`/`--encrypt` |
 | `cookbook` | `list`, `show`, `upload`, `download`, `delete` |
 | `search` | `search INDEX QUERY` (`-b/--start`, `-R/--rows`, `-r/--run-list`) |
@@ -372,7 +373,7 @@ Requests use `X-Ops-Sign` protocol 1.3 only: SHA-256 with PKCS#1 v1.5
 - Encrypted data bags support v1/v2/v3; v0 (YAML) is not detected or written.
 - Bootstrap is Linux/Cinc only: no Windows/WinRM, no Chef Infra Client, no
   license activation, no password SSH, and no sudo password.
-- No users, groups, organizations, ACLs, or user keys.
+- No `group` or `acl` commands, and no organization create/delete.
 - Key flags that collide with globals are long-only (see above).
 - The docker-e2e workstation and seed still run Cinc Workstation; switching
   them to `mwc` is a follow-up milestone.

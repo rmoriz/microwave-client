@@ -1,30 +1,39 @@
-//! `mwc client key …`
+//! `mwc client key …` and `mwc user key …`
+//!
+//! Client keys live in the organization (`/organizations/ORG/clients/NAME/keys`)
+//! and use [`Session::api`]; user keys live on the server root
+//! (`/users/NAME/keys`) and use [`Session::root_api`]. Both share the protocol,
+//! so the command set is generic over [`Actor`].
 
 use std::path::{Path, PathBuf};
 
 use clap::{Args, Subcommand};
 use serde_json::{json, Value};
 
-use crate::commands::{print_value, CliError, Session};
+use crate::commands::{print_value, valid_knife_name, CliError, Session};
 use crate::editor::{self, EditOptions};
 use crate::exit;
-use microwave_client_api::url::object_path;
+use microwave_client_admin::Actor;
+use microwave_client_api::{redact_secrets, ApiClient};
 
 #[derive(Debug, Args)]
 pub struct ListArgs {
-    pub client: String,
+    /// The client or user name.
+    pub name: String,
 }
 
 #[derive(Debug, Args)]
 pub struct ShowArgs {
-    pub client: String,
+    /// The client or user name.
+    pub name: String,
     #[arg(id = "key_name", value_name = "KEY")]
     pub key: String,
 }
 
 #[derive(Debug, Args)]
 pub struct CreateArgs {
-    pub client: String,
+    /// The client or user name.
+    pub name: String,
 
     /// The key name. Required unless --public-key is given.
     #[arg(long = "key-name")]
@@ -45,29 +54,31 @@ pub struct CreateArgs {
 
 #[derive(Debug, Args)]
 pub struct DeleteArgs {
-    pub client: String,
+    /// The client or user name.
+    pub name: String,
     #[arg(id = "key_name", value_name = "KEY")]
     pub key: String,
 }
 
 #[derive(Debug, Args)]
 pub struct EditArgs {
-    pub client: String,
+    /// The client or user name.
+    pub name: String,
     #[arg(id = "key_name", value_name = "KEY")]
     pub key: String,
 }
 
 #[derive(Debug, Subcommand)]
 pub enum KeyCommand {
-    /// List a client's keys.
+    /// List keys.
     List(ListArgs),
-    /// Show a client key.
+    /// Show a key.
     Show(ShowArgs),
-    /// Create a client key.
+    /// Create a key.
     Create(CreateArgs),
-    /// Delete a client key.
+    /// Delete a key.
     Delete(DeleteArgs),
-    /// Edit a client key's expiration date.
+    /// Edit a key's expiration date.
     Edit(EditArgs),
 }
 
@@ -77,26 +88,40 @@ pub struct KeyArgs {
     pub command: KeyCommand,
 }
 
-pub async fn run(session: &Session, args: KeyArgs) -> Result<(), CliError> {
+pub async fn run(session: &Session, actor: Actor, args: KeyArgs) -> Result<(), CliError> {
     match args.command {
-        KeyCommand::List(args) => list(session, &args.client).await,
-        KeyCommand::Show(args) => show(session, &args.client, &args.key).await,
-        KeyCommand::Create(args) => create(session, args).await,
-        KeyCommand::Delete(args) => delete(session, &args.client, &args.key).await,
-        KeyCommand::Edit(args) => edit(session, &args.client, &args.key).await,
+        KeyCommand::List(args) => list(session, actor, &args.name).await,
+        KeyCommand::Show(args) => show(session, actor, &args.name, &args.key).await,
+        KeyCommand::Create(args) => create(session, actor, args).await,
+        KeyCommand::Delete(args) => delete(session, actor, &args.name, &args.key).await,
+        KeyCommand::Edit(args) => edit(session, actor, &args.name, &args.key).await,
     }
 }
 
-fn keys_path(client: &str) -> String {
-    object_path(&["clients", client, "keys"])
+/// The organization client for clients and the root client for users.
+async fn api(session: &Session, actor: Actor) -> Result<&ApiClient, CliError> {
+    match actor {
+        Actor::Client => session.api().await,
+        Actor::User => session.root_api().await,
+    }
 }
 
-fn key_path(client: &str, key: &str) -> String {
-    object_path(&["clients", client, "keys", key])
+/// Reject `.`/`..` and names outside the Knife rule for global users.
+///
+/// Client keys keep their historical, unvalidated behaviour.
+fn validate_name(actor: Actor, name: &str) -> Result<&str, CliError> {
+    match actor {
+        Actor::Client => Ok(name),
+        Actor::User => valid_knife_name(actor.as_str(), name),
+    }
 }
 
-async fn list(session: &Session, client: &str) -> Result<(), CliError> {
-    let raw = session.api().await?.get_json(&keys_path(client)).await?;
+async fn list(session: &Session, actor: Actor, name: &str) -> Result<(), CliError> {
+    let name = validate_name(actor, name)?;
+    let raw = api(session, actor)
+        .await?
+        .get_json(&actor.keys_path(name))
+        .await?;
     let mut lines = String::new();
     if let Some(keys) = raw.as_array() {
         for key in keys {
@@ -112,17 +137,18 @@ async fn list(session: &Session, client: &str) -> Result<(), CliError> {
     Ok(())
 }
 
-async fn show(session: &Session, client: &str, key: &str) -> Result<(), CliError> {
-    let raw = session
-        .api()
+async fn show(session: &Session, actor: Actor, name: &str, key: &str) -> Result<(), CliError> {
+    let name = validate_name(actor, name)?;
+    let raw = api(session, actor)
         .await?
-        .get_json(&key_path(client, key))
+        .get_json(&actor.key_path(name, key))
         .await?;
     let summary = format!("{}\n", serde_json::to_string_pretty(&raw)?);
     crate::commands::emit(session, &raw, summary)
 }
 
-async fn create(session: &Session, args: CreateArgs) -> Result<(), CliError> {
+async fn create(session: &Session, actor: Actor, args: CreateArgs) -> Result<(), CliError> {
+    let name = validate_name(actor, &args.name)?;
     let public_key = match &args.public_key {
         Some(path) => Some(std::fs::read_to_string(path).map_err(|error| {
             CliError::Message(format!("could not read {}: {error}", path.display()))
@@ -130,7 +156,7 @@ async fn create(session: &Session, args: CreateArgs) -> Result<(), CliError> {
         None => None,
     };
 
-    let name = match (&args.key_name, &public_key) {
+    let key_name = match (&args.key_name, &public_key) {
         (Some(name), _) => name.clone(),
         (None, Some(public_key)) => microwave_client_auth::fingerprint_public_pem(public_key)
             .map_err(|error| CliError::Message(error.to_string()))?,
@@ -142,7 +168,7 @@ async fn create(session: &Session, args: CreateArgs) -> Result<(), CliError> {
     };
 
     let mut body = json!({
-        "name": name,
+        "name": key_name,
         "expiration_date": args.expiration_date,
     });
     match public_key {
@@ -154,12 +180,11 @@ async fn create(session: &Session, args: CreateArgs) -> Result<(), CliError> {
         check_writable(path)?;
     }
 
-    let created = session
-        .api()
+    let created = api(session, actor)
         .await?
-        .post_json(&keys_path(&args.client), &body)
+        .post_json(&actor.keys_path(name), &body)
         .await?;
-    println!("Created key: {name}");
+    println!("Created key: {key_name}");
     if let Some(private_key) = private_key(&created) {
         match &args.file {
             Some(path) => write_private_key(path, private_key)?,
@@ -169,21 +194,29 @@ async fn create(session: &Session, args: CreateArgs) -> Result<(), CliError> {
     Ok(())
 }
 
-async fn delete(session: &Session, client: &str, key: &str) -> Result<(), CliError> {
+async fn delete(session: &Session, actor: Actor, name: &str, key: &str) -> Result<(), CliError> {
+    let name = validate_name(actor, name)?;
     if !session.confirm(
-        &format!("Do you really want to delete key {key} for client {client}?"),
+        &format!(
+            "Do you really want to delete key {key} for {} {name}?",
+            actor.as_str()
+        ),
         false,
     )? {
         return Err(CliError::Exit(exit::ERROR, String::new()));
     }
-    session.api().await?.delete(&key_path(client, key)).await?;
+    api(session, actor)
+        .await?
+        .delete(&actor.key_path(name, key))
+        .await?;
     println!("Deleted key: {key}");
     Ok(())
 }
 
-async fn edit(session: &Session, client: &str, key: &str) -> Result<(), CliError> {
-    let path = key_path(client, key);
-    let api = session.api().await?;
+async fn edit(session: &Session, actor: Actor, name: &str, key: &str) -> Result<(), CliError> {
+    let name = validate_name(actor, name)?;
+    let path = actor.key_path(name, key);
+    let api = api(session, actor).await?;
     let current = api.get_json(&path).await?;
     let editable = json!({
         "name": current.get("name").cloned().unwrap_or(Value::Null),
@@ -201,7 +234,9 @@ async fn edit(session: &Session, client: &str, key: &str) -> Result<(), CliError
     api.put_json(&path, &outcome.value).await?;
     println!("Updated key: {key}");
     if session.ui.print_after {
-        print_value(session, &outcome.value)?;
+        let mut shown = outcome.value.clone();
+        redact_secrets(&mut shown);
+        print_value(session, &shown)?;
     }
     Ok(())
 }

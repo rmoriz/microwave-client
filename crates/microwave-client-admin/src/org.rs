@@ -23,10 +23,24 @@ pub fn association_request_path(user: &str, id: &str) -> String {
     object_path(&["users", user, "association_requests", id])
 }
 
+/// `association_requests` relative to the organization.
+///
+/// `knife user invite list/add` use the organization REST, so this path is
+/// resolved against the org-scoped client rather than the server root.
+pub fn invites_path() -> String {
+    object_path(&["association_requests"])
+}
+
+/// `association_requests/<id>` relative to the organization.
+pub fn invite_path(id: &str) -> String {
+    object_path(&["association_requests", id])
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
         acceptance, association_request, association_request_path, association_requests_path,
+        invite_path, invites_path,
     };
 
     #[test]
@@ -64,5 +78,16 @@ mod tests {
             association_request_path("bob", "a/b"),
             "users/bob/association_requests/a%2Fb"
         );
+    }
+
+    #[test]
+    fn invites_are_org_relative() {
+        assert_eq!(invites_path(), "association_requests");
+        assert_eq!(invite_path("abc123"), "association_requests/abc123");
+    }
+
+    #[test]
+    fn invite_ids_are_percent_encoded() {
+        assert_eq!(invite_path("a/b"), "association_requests/a%2Fb");
     }
 }
