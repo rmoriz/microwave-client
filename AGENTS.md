@@ -61,7 +61,7 @@ License: AGPL-3.0-only. Rust 1.94, edition 2021.
 | `completions/` | checked-in bash/zsh completion scripts (regenerate, do not hand-edit) |
 | `.github/workflows/` | `ci.yml`, tag `release.yml`, `rolling.yml` (prerelease from `main`) |
 | `.github/actions/build-mwc/` | composite build+package step shared by both release workflows |
-| `.github/dependabot.yml` | weekly grouped cargo and GitHub Actions updates |
+| `.github/dependabot.yml` | weekly cargo (one RustCrypto-major group, rest minor/patch) and GitHub Actions updates |
 | `scripts/` | one-time fixture generators (Ruby/Chef; not needed by CI) |
 
 ## Build, test and lint

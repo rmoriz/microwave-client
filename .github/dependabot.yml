@@ -12,7 +12,30 @@ updates:
     commit-message:
       prefix: chore
     groups:
+      # The RustCrypto crates share one digest/cipher/aead generation: a major
+      # of one does not compile without the majors of the others, so they must
+      # arrive in one PR. See the digest 0.11 / cipher 0.5 migration in
+      # 5ad0f27, which had to replace six individual PRs.
+      rustcrypto-major:
+        patterns:
+          - "aes*"
+          - "cbc"
+          - "cipher"
+          - "aead"
+          - "digest"
+          - "hmac"
+          - "md-*"
+          - "rsa"
+          - "sha*"
+          - "crypto-*"
+          - "signature"
+          - "pkcs*"
+          - "spki"
+        update-types:
+          - major
       cargo-minor-patch:
+        patterns:
+          - "*"
         update-types:
           - minor
           - patch
