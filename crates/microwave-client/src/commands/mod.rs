@@ -21,6 +21,7 @@ pub mod ssh;
 pub mod ssl;
 pub mod status;
 pub mod tag;
+pub mod user;
 
 use serde_json::Value;
 use tokio::sync::OnceCell;
@@ -46,6 +47,7 @@ pub struct Session {
     pub config: Config,
     pub ui: Ui,
     api: OnceCell<ApiClient>,
+    root_api: OnceCell<ApiClient>,
 }
 
 impl Session {
@@ -54,6 +56,7 @@ impl Session {
             config,
             ui,
             api: OnceCell::new(),
+            root_api: OnceCell::new(),
         }
     }
 
@@ -61,6 +64,44 @@ impl Session {
         self.api
             .get_or_try_init(|| self.build_api(&self.config))
             .await
+    }
+
+    /// An API client for the Chef Infra Server root, without an organization.
+    ///
+    /// Uses the same credentials, proxy, bastion tunnel and TLS settings as
+    /// [`Session::api`] and is cached the same way.
+    pub async fn root_api(&self) -> Result<&ApiClient, CliError> {
+        self.root_api
+            .get_or_try_init(|| async {
+                let mut config = self.config.clone();
+                config.chef_server_url = Some(self.root_url()?);
+                self.build_api(&config).await
+            })
+            .await
+    }
+
+    /// An API client for the root with a fixed API version header.
+    ///
+    /// `x-ops-server-api-version` is part of the signature, so a versioned
+    /// request needs its own client.
+    pub async fn root_api_versioned(&self, version: &str) -> Result<ApiClient, CliError> {
+        let mut config = self.config.clone();
+        config.chef_server_url = Some(self.root_url()?);
+        config.api_version = version.to_string();
+        self.build_api(&config).await
+    }
+
+    /// An API client scoped to the organization `org`.
+    pub async fn org_api(&self, org: &str) -> Result<ApiClient, CliError> {
+        let mut config = self.config.clone();
+        config.chef_server_url = Some(format!("{}/organizations/{org}", self.root_url()?));
+        self.build_api(&config).await
+    }
+
+    fn root_url(&self) -> Result<String, CliError> {
+        let root = self.config.chef_server_root()?;
+        // An explicit `chef_server_root` is not trimmed by the config crate.
+        Ok(root.trim_end_matches('/').to_string())
     }
 
     async fn build_api(&self, config: &Config) -> Result<ApiClient, CliError> {

@@ -1,0 +1,323 @@
+use std::path::Path;
+
+use assert_cmd::Command;
+use predicates::prelude::*;
+use serde_json::json;
+use wiremock::matchers::{body_json, body_partial_json, header, method, path, query_param};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+const KEY_PEM: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../fixtures/signing/key.pem"
+));
+
+fn setup(dir: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
+    let key = dir.join("pivotal.pem");
+    std::fs::write(&key, KEY_PEM).unwrap();
+    (dir.join("home"), key)
+}
+
+fn mwc(server: &MockServer, home: &Path, key: &Path) -> Command {
+    std::fs::create_dir_all(home).unwrap();
+    let mut command = Command::cargo_bin("mwc").unwrap();
+    command
+        .env("HOME", home)
+        .current_dir(home)
+        .env_remove("CHEF_PROFILE")
+        .env_remove("CHEF_CREDENTIALS_FILE")
+        .env_remove("KNIFE_HOME")
+        .args([
+            "-s",
+            &format!("{}/organizations/e2e", server.uri()),
+            "-u",
+            "pivotal",
+            "-k",
+            key.to_str().unwrap(),
+        ]);
+    command
+}
+
+fn editor_script(dir: &Path, name: &str, body: &str) -> std::path::PathBuf {
+    let path = dir.join(name);
+    std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    path
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn user_list_is_org_scoped_and_names_only_by_default() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/organizations/e2e/users"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "bob": "http://chef/users/bob",
+            "alice": "http://chef/users/alice"
+        })))
+        .mount(&server)
+        .await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (home, key) = setup(dir.path());
+
+    mwc(&server, &home, &key)
+        .args(["user", "list"])
+        .assert()
+        .code(0)
+        .stdout("alice\nbob\n");
+
+    let requests = server.received_requests().await.unwrap();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].url.path(), "/organizations/e2e/users");
+    assert_eq!(requests[0].url.query(), None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn user_list_all_users_requests_verbose_hashes() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/organizations/e2e/users"))
+        .and(query_param("verbose", "true"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "bob": {
+                "username": "bob",
+                "display_name": "Bob",
+                "email": "bob@example.com"
+            }
+        })))
+        .mount(&server)
+        .await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (home, key) = setup(dir.path());
+
+    mwc(&server, &home, &key)
+        .args(["user", "list", "--all-users"])
+        .assert()
+        .code(0)
+        .stdout(predicate::str::contains("bob@example.com"));
+
+    let requests = server.received_requests().await.unwrap();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].url.query(), Some("verbose=true"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn user_show_uses_the_root_base_and_can_add_organizations() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/users/bob"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "username": "bob",
+            "display_name": "Bob",
+            "email": "bob@example.com"
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/users/bob/organizations"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+            {"organization": {"name": "e2e"}},
+            {"organization": {"name": "other"}}
+        ])))
+        .mount(&server)
+        .await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (home, key) = setup(dir.path());
+
+    mwc(&server, &home, &key)
+        .args(["user", "show", "bob"])
+        .assert()
+        .code(0)
+        .stdout(
+            predicate::str::contains("\"username\": \"bob\"")
+                .and(predicate::str::contains("bob@example.com")),
+        );
+
+    mwc(&server, &home, &key)
+        .args(["user", "show", "bob", "--with-orgs"])
+        .assert()
+        .code(0)
+        .stdout(
+            predicate::str::contains("\"organizations\"")
+                .and(predicate::str::contains("\"e2e\""))
+                .and(predicate::str::contains("\"other\"")),
+        );
+
+    let requests = server.received_requests().await.unwrap();
+    // Nothing was sent to the organization base.
+    assert!(requests
+        .iter()
+        .all(|request| !request.url.path().starts_with("/organizations/")));
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|request| request.url.path() == "/users/bob/organizations")
+            .count(),
+        1
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn user_create_posts_to_the_root_and_retries_with_api_version_0() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/users"))
+        .and(header("x-ops-server-api-version", "1"))
+        .and(body_partial_json(json!({
+            "username": "bob",
+            "display_name": "bob",
+            "email": "bob@example.com",
+            "password": "s3cret",
+            "create_key": true
+        })))
+        .respond_with(
+            ResponseTemplate::new(406).set_body_json(json!({"error": "unsupported API version"})),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/users"))
+        .and(header("x-ops-server-api-version", "0"))
+        .and(body_partial_json(json!({
+            "username": "bob",
+            "email": "bob@example.com",
+            "create_key": true
+        })))
+        .respond_with(ResponseTemplate::new(201).set_body_json(json!({
+            "uri": "http://chef/users/bob",
+            "chef_key": {
+                "name": "default",
+                "private_key": "-----BEGIN RSA PRIVATE KEY-----\nnew\n-----END RSA PRIVATE KEY-----\n"
+            }
+        })))
+        .mount(&server)
+        .await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (home, key) = setup(dir.path());
+    let out = dir.path().join("bob.pem");
+
+    mwc(&server, &home, &key)
+        .args([
+            "user",
+            "create",
+            "bob",
+            "--email",
+            "bob@example.com",
+            "--password",
+            "s3cret",
+            "-f",
+            out.to_str().unwrap(),
+        ])
+        .assert()
+        .code(0)
+        .stdout(predicate::str::contains("Created bob"));
+
+    let written = std::fs::read_to_string(&out).unwrap();
+    assert!(written.contains("BEGIN RSA PRIVATE KEY"));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            std::fs::metadata(&out).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+
+    let requests = server.received_requests().await.unwrap();
+    let posts: Vec<_> = requests
+        .iter()
+        .filter(|request| request.method.as_str() == "POST")
+        .collect();
+    assert_eq!(posts.len(), 2, "{requests:?}");
+    assert_eq!(posts[0].url.path(), "/users");
+    assert_eq!(posts[1].url.path(), "/users");
+    assert_eq!(
+        posts[0]
+            .headers
+            .get("x-ops-server-api-version")
+            .unwrap()
+            .to_str()
+            .unwrap(),
+        "1"
+    );
+    assert_eq!(
+        posts[1]
+            .headers
+            .get("x-ops-server-api-version")
+            .unwrap()
+            .to_str()
+            .unwrap(),
+        "0"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn user_edit_puts_its_own_body_without_create_key() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/users/bob"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "username": "bob",
+            "display_name": "Bob",
+            "email": "bob@example.com"
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("PUT"))
+        .and(path("/users/bob"))
+        .and(body_json(json!({
+            "username": "bob",
+            "display_name": "Robert",
+            "email": "bob@example.com"
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"uri": "x"})))
+        .mount(&server)
+        .await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (home, key) = setup(dir.path());
+    let editor = editor_script(
+        dir.path(),
+        "edit.sh",
+        "printf '{\"username\":\"bob\",\"display_name\":\"Robert\",\"email\":\"bob@example.com\",\"create_key\":true,\"uri\":\"http://chef/users/bob\"}' > \"$1\"",
+    );
+
+    mwc(&server, &home, &key)
+        .env("EDITOR", &editor)
+        .args(["user", "edit", "bob"])
+        .assert()
+        .code(0)
+        .stdout(predicate::str::contains("Saved bob."));
+
+    let requests = server.received_requests().await.unwrap();
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|request| request.method.as_str() == "PUT")
+            .count(),
+        1
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn invalid_user_names_fail_before_any_request() {
+    let server = MockServer::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (home, key) = setup(dir.path());
+
+    for name in ["..", "a/b", "a b"] {
+        mwc(&server, &home, &key)
+            .args(["user", "show", name])
+            .assert()
+            .code(1)
+            .stderr(predicate::str::contains("user name"));
+    }
+
+    assert!(server.received_requests().await.unwrap().is_empty());
+}

@@ -21,6 +21,7 @@ use crate::commands::ssh::SshArgs;
 use crate::commands::ssl::SslCommand;
 use crate::commands::status::StatusArgs;
 use crate::commands::tag::TagCommand;
+use crate::commands::user::UserCommand;
 use crate::commands::{self, CliError, Session, Ui};
 use microwave_client_api::KNIFE_COMPAT_VERSION;
 use microwave_client_config::{Config, Locations, Overrides};
@@ -183,6 +184,11 @@ pub enum Commands {
         #[command(subcommand)]
         command: ClientCommand,
     },
+    /// Manage global users.
+    User {
+        #[command(subcommand)]
+        command: UserCommand,
+    },
     /// Manage data bags.
     Data(DataArgs),
     /// List recipes known to the server.
@@ -310,6 +316,7 @@ pub fn run() -> i32 {
                 commands::environment::run(&session, command).await
             }
             Commands::Client { command } => commands::client::run(&session, command).await,
+            Commands::User { command } => commands::user::run(&session, command).await,
             Commands::Data(args) => commands::data_bag::run(&session, args.command).await,
             Commands::Recipe { command } => commands::recipe::run(&session, command).await,
             Commands::Tag { command } => commands::tag::run(&session, command).await,
