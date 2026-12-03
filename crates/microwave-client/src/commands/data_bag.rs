@@ -227,6 +227,7 @@ pub enum DataBagCommand {
     /// Edit a data bag item.
     Edit(EditArgs),
     /// Delete a data bag or a data bag item.
+    #[command(visible_aliases = ["rm", "remove", "del"])]
     Delete(DeleteArgs),
     /// Create data bag items from JSON files.
     From(FromArgs),

@@ -69,6 +69,7 @@ pub enum EnvironmentCommand {
     /// Edit an environment.
     Edit(EditArgs),
     /// Delete an environment.
+    #[command(visible_aliases = ["rm", "remove", "del"])]
     Delete(DeleteArgs),
 }
 

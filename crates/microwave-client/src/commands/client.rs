@@ -66,6 +66,7 @@ pub enum ClientCommand {
     /// Edit a client.
     Edit(EditArgs),
     /// Delete a client.
+    #[command(visible_aliases = ["rm", "remove", "del"])]
     Delete(DeleteArgs),
     /// Manage client keys.
     Key(KeyArgs),

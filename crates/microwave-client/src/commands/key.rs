@@ -77,6 +77,7 @@ pub enum KeyCommand {
     /// Create a key.
     Create(CreateArgs),
     /// Delete a key.
+    #[command(visible_aliases = ["rm", "remove", "del"])]
     Delete(DeleteArgs),
     /// Edit a key's expiration date.
     Edit(EditArgs),

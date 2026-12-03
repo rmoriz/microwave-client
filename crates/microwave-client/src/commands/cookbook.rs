@@ -111,6 +111,7 @@ pub enum CookbookCommand {
     /// Download a cookbook.
     Download(DownloadArgs),
     /// Delete a cookbook version.
+    #[command(visible_aliases = ["rm", "remove", "del"])]
     Delete(DeleteArgs),
 }
 

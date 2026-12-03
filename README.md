@@ -174,6 +174,9 @@ credentials profile. A malformed file fails with its path.
 | `ssh` | run a command on searched nodes (`QUERY COMMAND...`, `-a`, `-m`, `-C`, SSH options) |
 | `recipe` | `list` |
 
+Every `delete` subcommand also answers to `rm`, `remove` and `del`
+(`mwc node rm web1`, `mwc data bag del secrets`, `mwc cookbook remove nginx`).
+
 Global flags: `-c/--config`, `--config-option`, `-V`, `--[no-]color`,
 `-E/--environment`, `-e/--editor`, `-d/--disable-editing`, `-u/--user`,
 `-k/--key`, `-s/--server-url`, `-y/--yes`, `--defaults`, `--print-after`,

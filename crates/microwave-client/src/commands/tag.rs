@@ -25,6 +25,7 @@ pub enum TagCommand {
     /// Add tags to a node.
     Create(TagArgs),
     /// Remove tags from a node.
+    #[command(visible_aliases = ["rm", "remove", "del"])]
     Delete(TagArgs),
 }
 

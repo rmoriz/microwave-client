@@ -106,6 +106,7 @@ pub enum RoleCommand {
     /// Edit a role.
     Edit(EditArgs),
     /// Delete a role.
+    #[command(visible_aliases = ["rm", "remove", "del"])]
     Delete(DeleteArgs),
     /// Manage the run list.
     #[command(name = "run_list")]

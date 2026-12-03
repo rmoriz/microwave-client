@@ -214,6 +214,7 @@ pub enum UserCommand {
     /// Edit a global user.
     Edit(EditArgs),
     /// Delete a global user.
+    #[command(visible_aliases = ["rm", "remove", "del"])]
     Delete(DeleteArgs),
     /// Set a user's password or external authentication mode.
     Password(PasswordArgs),

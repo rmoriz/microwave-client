@@ -381,7 +381,125 @@ mod tests {
     use clap::Parser;
 
     use super::{Cli, Commands};
+    use crate::commands::client::ClientCommand;
+    use crate::commands::cookbook::CookbookCommand;
+    use crate::commands::data_bag::{BagArgs, DataArgs, DataBagCommand, DataCommand};
+    use crate::commands::environment::EnvironmentCommand;
+    use crate::commands::key::{KeyArgs, KeyCommand};
+    use crate::commands::node::NodeCommand;
     use crate::commands::org::OrgUserCommand;
+    use crate::commands::role::RoleCommand;
+    use crate::commands::tag::TagCommand;
+    use crate::commands::user::UserCommand;
+
+    fn parse(args: &[&str]) -> Commands {
+        Cli::try_parse_from(std::iter::once("mwc").chain(args.iter().copied()))
+            .unwrap_or_else(|error| panic!("{args:?} must parse: {error}"))
+            .command
+            .expect("expected a subcommand")
+    }
+
+    #[test]
+    fn every_delete_subcommand_accepts_rm_remove_and_del() {
+        for alias in ["rm", "remove", "del"] {
+            assert!(
+                matches!(
+                    parse(&["node", alias, "n1"]),
+                    Commands::Node {
+                        command: NodeCommand::Delete(_)
+                    }
+                ),
+                "node {alias}"
+            );
+            assert!(
+                matches!(
+                    parse(&["role", alias, "r1"]),
+                    Commands::Role {
+                        command: RoleCommand::Delete(_)
+                    }
+                ),
+                "role {alias}"
+            );
+            assert!(
+                matches!(
+                    parse(&["environment", alias, "e1"]),
+                    Commands::Environment {
+                        command: EnvironmentCommand::Delete(_)
+                    }
+                ),
+                "environment {alias}"
+            );
+            assert!(
+                matches!(
+                    parse(&["client", alias, "c1"]),
+                    Commands::Client {
+                        command: ClientCommand::Delete(_)
+                    }
+                ),
+                "client {alias}"
+            );
+            assert!(
+                matches!(
+                    parse(&["client", "key", alias, "c1", "default"]),
+                    Commands::Client {
+                        command: ClientCommand::Key(KeyArgs {
+                            command: KeyCommand::Delete(_)
+                        })
+                    }
+                ),
+                "client key {alias}"
+            );
+            assert!(
+                matches!(
+                    parse(&["user", alias, "u1"]),
+                    Commands::User {
+                        command: UserCommand::Delete(_)
+                    }
+                ),
+                "user {alias}"
+            );
+            assert!(
+                matches!(
+                    parse(&["user", "key", alias, "u1", "default"]),
+                    Commands::User {
+                        command: UserCommand::Key(KeyArgs {
+                            command: KeyCommand::Delete(_)
+                        })
+                    }
+                ),
+                "user key {alias}"
+            );
+            assert!(
+                matches!(
+                    parse(&["data", "bag", alias, "secrets"]),
+                    Commands::Data(DataArgs {
+                        command: DataCommand::Bag(BagArgs {
+                            command: DataBagCommand::Delete(_)
+                        })
+                    })
+                ),
+                "data bag {alias}"
+            );
+            assert!(
+                matches!(
+                    parse(&["cookbook", alias, "nginx"]),
+                    Commands::Cookbook {
+                        command: CookbookCommand::Delete(_)
+                    }
+                ),
+                "cookbook {alias}"
+            );
+            assert!(
+                matches!(
+                    parse(&["tag", alias, "n1", "web"]),
+                    Commands::Tag {
+                        command: TagCommand::Delete(_)
+                    }
+                ),
+                "tag {alias}"
+            );
+        }
+    }
 
     #[test]
     fn a_global_user_flag_is_accepted_after_org_user_positionals() {

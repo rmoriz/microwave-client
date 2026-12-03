@@ -123,6 +123,7 @@ pub enum NodeCommand {
     /// Edit a node.
     Edit(EditArgs),
     /// Delete a node.
+    #[command(visible_aliases = ["rm", "remove", "del"])]
     Delete(DeleteArgs),
     /// Manage the run list.
     #[command(name = "run_list")]
