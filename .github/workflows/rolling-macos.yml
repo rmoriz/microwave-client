@@ -1,0 +1,99 @@
+name: rolling macos
+
+on:
+  workflow_run:
+    workflows:
+      - rolling
+    types:
+      - completed
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+# One macOS rolling build at a time; a newer Linux publish supersedes a
+# macOS build that has not started yet.
+concurrency:
+  group: rolling-macos
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RELEASE_TAG: rolling
+  TARGET: aarch64-apple-darwin
+
+jobs:
+  build:
+    name: build aarch64-apple-darwin
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          fetch-depth: 0
+      - uses: ./.github/actions/build-mwc
+        with:
+          target: aarch64-apple-darwin
+          cross: "false"
+          asset: mwc-rolling-aarch64-apple-darwin.tar.gz
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mwc-aarch64-apple-darwin
+          path: mwc-rolling-aarch64-apple-darwin.tar.gz
+
+  build-retry:
+    name: retry build aarch64-apple-darwin
+    needs: build
+    # GitHub cancels a job that waits about fifteen minutes for an arm64
+    # macOS runner. Without a second attempt the tarball could never be
+    # refreshed while the pool is busy.
+    if: always() && needs.build.result != 'success'
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          fetch-depth: 0
+      - uses: ./.github/actions/build-mwc
+        with:
+          target: aarch64-apple-darwin
+          cross: "false"
+          asset: mwc-rolling-aarch64-apple-darwin.tar.gz
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mwc-aarch64-apple-darwin-retry
+          path: mwc-rolling-aarch64-apple-darwin.tar.gz
+
+  publish:
+    name: publish macos
+    needs:
+      - build
+      - build-retry
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v8
+        continue-on-error: true
+        with:
+          path: dist
+          merge-multiple: true
+          pattern: mwc-aarch64-apple-darwin*
+      - name: Require the macOS tarball
+        shell: bash
+        run: |
+          file="dist/mwc-${RELEASE_TAG}-${TARGET}.tar.gz"
+          if [ ! -f "$file" ]; then
+            echo "::error::missing $file; keeping the previous macOS tarball"
+            exit 1
+          fi
+      - name: Replace the macOS tarball
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release view "$RELEASE_TAG" >/dev/null 2>&1 ||
+            gh release create "$RELEASE_TAG" --prerelease --title "Rolling build" --notes "Rolling build"
+          gh release upload "$RELEASE_TAG" dist/mwc-"$RELEASE_TAG"-"$TARGET".tar.gz --clobber

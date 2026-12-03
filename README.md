@@ -53,8 +53,10 @@ for v1. The TLS stack uses rustls with the ring provider, so the build needs a
 C compiler/assembler (no cmake or aws-lc).
 
 Tagged `v*` releases publish tarballs for those targets. Every push to `main`
-also refreshes a `rolling` prerelease with the same tarballs, so the newest
-build is always at one URL. Each tarball contains `mwc` and `completions/`.
+also refreshes a `rolling` prerelease at a stable URL: the Linux tarballs are
+rebuilt by the push, and the macOS tarball follows from a separate workflow
+that can lag behind by one commit while an arm64 runner is unavailable. Each
+tarball contains `mwc` and `completions/`.
 
 ### Shell completion
 
