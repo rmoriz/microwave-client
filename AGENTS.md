@@ -53,6 +53,7 @@ License: AGPL-3.0-only. Rust 1.94, edition 2021.
 | `crates/microwave-client-bastion` | OpenSSH ControlMaster tunnel, state, `/_status` probe |
 | `crates/microwave-client-bootstrap` | Cinc bootstrap script rendering and OpenSSH runner |
 | `crates/microwave-client-data-bag` | encrypted data bag detection and v1/v2/v3 crypto |
+| `crates/microwave-client-admin` | users, groups, ACLs, user keys, organization membership rules |
 | `crates/microwave-client-ssh` | node SSH target selection, OpenSSH argv and runner |
 | `docs/superpowers/specs` | design documents |
 | `docs/superpowers/plans` | implementation plans |
@@ -80,7 +81,7 @@ cargo llvm-cov --workspace --summary-only
 
 Current line coverage is roughly 78%. Do not regress it without a reason.
 Tables are also useful per crate; the high-value crates are `auth`, `config`,
-`api`, `cookbook`, `bastion`, `bootstrap`, `data-bag` and `ssh`.
+`api`, `cookbook`, `bastion`, `bootstrap`, `data-bag`, `admin` and `ssh`.
 
 ### Test layout
 
@@ -175,6 +176,25 @@ top-level assignments land in `Config::extra`.
   decide. No PTY by default; `--pty` opts in.
 - `--exit-on-error` is long-only because `-e` is the global `--editor`.
 
+### Users, groups and ACLs (`mwc user`, `org user`, `group`, `acl`)
+
+- Global users and user keys use `Session::root_api()` (`/users`,
+  `/users/NAME/keys`). `user list`, `user dissociate`, invitations, groups and
+  ACLs use the configured organization. `org user add|remove` names its own
+  organization and uses `org_api(ORG)` for the group and membership calls.
+- `Config::chef_server_root()` takes an explicit `chef_server_root` (top-level
+  or `knife[...]`); otherwise it strips a trailing `/organizations/<org>` from
+  `chef_server_url` and preserves any other path prefix.
+- `user create` uses API v1 and retries v0 when the server rejects the version;
+  `user reregister` is v0 only; `edit` and `password` use the configured
+  version. The version header is signed, so each version needs its own client.
+- Private keys go only to `--file` (0600) or stdout. Passwords are argv-visible
+  for knife parity but never echoed; `--print-after` and the `-VVV` body log
+  redact `password`, `private_key` and `chef_key`.
+- Destructive and bulk actions confirm unless `-y`: `user delete`,
+  `user dissociate`, `invite rescind`, `org user remove`, `group destroy`,
+  `group remove`, `user key delete` and `acl bulk`.
+
 ### Bastion
 
 - One ControlMaster per host/user/home, keyed in a short `/tmp` socket path.
@@ -204,7 +224,7 @@ top-level assignments land in `Config::extra`.
   Vault.
 - `mwc ssh` has no password/sudo-password handling, no PTY by default, and no
   interactive/screen/tmux modes.
-- No users, groups, organizations, ACLs or user keys.
+- No organization create/edit/delete/list/show; only `org user add/remove`.
 - No `metadata.rb` evaluation; cookbooks must ship `metadata.json`.
 - `.rb` object files are rejected; `from file` accepts JSON/JS-JSON only.
 - Windows is out of scope.

@@ -18,6 +18,7 @@ existing Ruby knife.
 | `microwave-client-bastion` | SSH ControlMaster tunnel, state, `/_status` probe |
 | `microwave-client-bootstrap` | Cinc bootstrap script rendering and OpenSSH runner |
 | `microwave-client-data-bag` | Chef encrypted data bag detection and v1/v2/v3 crypto |
+| `microwave-client-admin` | users, groups, ACLs, user keys and organization membership rules |
 | `microwave-client-ssh` | node SSH target selection, OpenSSH argv and runner |
 | `microwave-client` | CLI, commands, models, editor, render, binary `mwc` |
 
@@ -26,16 +27,18 @@ existing Ruby knife.
 v1 ("workstation minimum") covers configuration, signed requests, object CRUD,
 search, cookbook upload/download, server certificate handling, and encrypted
 data bags (v1/v2/v3 read, configured version write, default v3). Bootstrap over
-SSH is implemented for Linux/Cinc. Local mode, policyfiles, ChefFS tree
-commands, Supermarket, Vault, and server administration (users, groups,
-organizations, ACLs) are not implemented yet. See
-[Known gaps](#known-gaps).
+SSH is implemented for Linux/Cinc, and server administration covers global
+users, user keys, invitations, organization membership, groups, and ACLs. Local
+mode, policyfiles, ChefFS tree commands, Supermarket, Vault, and full
+organization CRUD are not implemented yet. See [Known gaps](#known-gaps).
 
 - Design: `docs/superpowers/specs/2026-12-01-mwc-design.md`
 - Plan: `docs/superpowers/plans/2026-12-01-mwc-v1.md`
 - Bastion design: `docs/superpowers/specs/2026-12-02-mwc-bastion-design.md`
 - Bootstrap design: `docs/superpowers/specs/2026-12-02-mwc-bootstrap-design.md`
 - Bootstrap plan: `docs/superpowers/plans/2026-12-02-mwc-bootstrap.md`
+- Admin design: `docs/superpowers/specs/2026-12-03-mwc-admin-design.md`
+- Admin plan: `docs/superpowers/plans/2026-12-03-mwc-admin.md`
 
 ## Install
 
@@ -113,12 +116,13 @@ Optional, in addition to `knife.rb`:
 
 ```toml
 # ~/.microwave/client.toml or any <dir>/.microwave/client.toml up the tree
-node_name       = "alice"
-chef_server_url = "https://chef.example/organizations/acme"
-client_key      = "keys/alice.pem"      # relative to this file
-cookbook_path   = ["cookbooks"]
-editor          = "vim"
-ssl_verify_mode = "verify_peer"
+node_name        = "alice"
+chef_server_url  = "https://chef.example/organizations/acme"
+chef_server_root = "https://chef.example"  # optional; derived from chef_server_url
+client_key       = "keys/alice.pem"      # relative to this file
+cookbook_path    = ["cookbooks"]
+editor           = "vim"
+ssl_verify_mode  = "verify_peer"
 
 [knife]
 log_level = "warn"
@@ -155,6 +159,9 @@ credentials profile. A malformed file fails with its path.
 | `environment` | `list`, `show`, `create`, `edit`, `from file`, `delete` |
 | `client` | `list`, `show`, `create`, `edit`, `delete`, `key list/show/create/delete/edit` |
 | `user` | `list`, `show`, `create`, `edit`, `delete`, `password`, `reregister`, `dissociate`, `key list/show/create/delete/edit`, `invite list/add/rescind` |
+| `org user` | `add ORG USER [-a]`, `remove ORG USER [-f]` |
+| `group` | `list`, `show`, `create`, `destroy`, `add TYPE NAME GROUP`, `remove TYPE NAME GROUP` |
+| `acl` | `show OBJECT_TYPE OBJECT_NAME`, `add MEMBER_TYPE MEMBER_NAME OBJECT_TYPE OBJECT_NAME PERMS`, `remove …`, `bulk add/remove … REGEX PERMS` |
 | `data bag` | `list`, `show`, `create`, `edit`, `from file`, `delete`; encrypted items with `--secret`/`--secret-file`/`--encrypt` |
 | `cookbook` | `list`, `show`, `upload`, `download`, `delete` |
 | `search` | `search INDEX QUERY` (`-b/--start`, `-R/--rows`, `-r/--run-list`) |
@@ -229,6 +236,65 @@ mwc ssh -a wt0 -G chef.moriz.net 'role:web' 'sudo cinc-client'
   status. No nodes or no usable attribute exits 10.
 - Key/agent auth only; there is no password or sudo-password handling. The
   interactive/screen/tmux modes are not supported.
+
+## Users, groups and ACLs
+
+`mwc` manages global users, user keys, organization membership, groups, and
+object ACLs. These endpoints are not all under `/organizations/ORG`, so the
+commands split between the server root and the configured organization:
+
+- **Server root** (`/users`, `/users/NAME`, `/users/NAME/keys`):
+  `user show|create|edit|delete|password|reregister` and `user key`.
+- **Configured organization** (`/organizations/ORG`): `user list`,
+  `user dissociate`, `user invite`, `group`, and `acl`.
+- `org user add|remove` starts at the root with an association request, then
+  accepts or removes the membership in the organization named on the command
+  line.
+
+The root URL is `chef_server_url` with the trailing `/organizations/ORG`
+removed; any other path prefix is kept, so
+`https://host/chef/organizations/acme` becomes `https://host/chef`. Set
+`chef_server_root` (top-level or `knife[:chef_server_root]`) to override it:
+
+```ruby
+knife[:chef_server_root] = "https://chef.example"
+```
+
+API version headers are part of the signature, so versioned requests use
+dedicated clients:
+
+- `user create` posts to `/users` with API version 1 and retries with version 0
+  when the server rejects the version, matching `Chef::UserV1`.
+- `user reregister` is version 0 only and fails with an actionable message if
+  the server rejects that version.
+- `user edit` and `user password` use the configured `api_version`.
+
+Private keys from `user create`, `user reregister`, `user key create`, and
+`client key create` are written only to `--file` (mode 0600) or stdout when no
+file is given. Passwords are accepted on the command line only for knife
+parity and are visible in the process list; they are never echoed, and
+`--print-after`/`-VVV` request bodies redact `password`, `private_key`, and
+`chef_key`. `user password USER PASSWORD` sets a local password;
+`user password USER --enable-external-auth` disables local recovery
+authentication instead.
+
+Destructive and bulk changes confirm unless `-y/--yes` is given: `user delete`,
+`user dissociate`, `user invite rescind`, `org user remove`, `group destroy`,
+`group remove`, `user key delete`, and `acl bulk add|remove`. `group destroy`
+refuses the special groups `admins`, `billing-admins`, `clients`, and `users`;
+the `users` group cannot be modified with `group add|remove`. `acl add` accepts
+only a `client` or `group` (knife best practice), `acl remove` also accepts a
+`user`, and bulk ACL changes refuse `containers` and `groups`.
+
+```sh
+mwc user create alice --email alice@example.com --password '…' --file alice.pem
+mwc user key create alice --key-name laptop --file alice-laptop.pem
+mwc org user add acme alice --admin
+mwc group add user alice devs
+mwc acl show nodes web1
+mwc acl add group devs nodes web1 read,update
+mwc acl bulk remove user alice nodes '^web' update
+```
 
 ## Encrypted data bags
 
@@ -373,7 +439,7 @@ Requests use `X-Ops-Sign` protocol 1.3 only: SHA-256 with PKCS#1 v1.5
 - Encrypted data bags support v1/v2/v3; v0 (YAML) is not detected or written.
 - Bootstrap is Linux/Cinc only: no Windows/WinRM, no Chef Infra Client, no
   license activation, no password SSH, and no sudo password.
-- No `group` or `acl` commands, and no organization create/delete.
+- No organization create/edit/delete/list/show; only `org user add/remove`.
 - Key flags that collide with globals are long-only (see above).
 - The docker-e2e workstation and seed still run Cinc Workstation; switching
   them to `mwc` is a follow-up milestone.
