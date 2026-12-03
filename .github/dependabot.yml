@@ -13,10 +13,13 @@ updates:
       prefix: chore
     groups:
       # The RustCrypto crates share one digest/cipher/aead generation: a major
-      # of one does not compile without the majors of the others, so they must
-      # arrive in one PR. See the digest 0.11 / cipher 0.5 migration in
-      # 5ad0f27, which had to replace six individual PRs.
-      rustcrypto-major:
+      # of one does not compile without the majors of the others, so they get
+      # their own PR at every level. See the digest 0.11 / cipher 0.5
+      # migration in 5ad0f27, which had to replace six individual PRs.
+      # This group deliberately has no `update-types`: a dependency whose name
+      # matches a group is consumed by that group, so limiting it to majors
+      # would stop minor and patch updates of these crates from arriving.
+      rustcrypto:
         patterns:
           - "aes*"
           - "cbc"
@@ -31,6 +34,11 @@ updates:
           - "signature"
           - "pkcs*"
           - "spki"
+      # Every other major bump in one PR, so a workspace-wide migration is a
+      # single review instead of a dozen one-line PRs.
+      cargo-major:
+        patterns:
+          - "*"
         update-types:
           - major
       cargo-minor-patch:
