@@ -27,61 +27,83 @@ jobs:
         include:
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
-            cross: false
+            cross: "false"
           - os: ubuntu-latest
             target: aarch64-unknown-linux-gnu
-            cross: true
+            cross: "true"
           - os: macos-latest
             target: aarch64-apple-darwin
-            cross: false
+            cross: "false"
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/build-mwc
         with:
-          targets: ${{ matrix.target }}
-      - name: Install cross
-        if: matrix.cross
-        uses: taiki-e/install-action@v2
-        with:
-          tool: cross
-      - name: Describe the build
-        id: describe
-        shell: bash
-        run: echo "value=$(git describe --tags --always --dirty)" >> "$GITHUB_OUTPUT"
-      - name: Build
-        shell: bash
-        env:
-          MWC_GIT_DESCRIBE: ${{ steps.describe.outputs.value }}
-        run: |
-          if [ "${{ matrix.cross }}" = "true" ]; then
-            cross build --release -p microwave-client --target ${{ matrix.target }}
-          else
-            cargo build --release -p microwave-client --target ${{ matrix.target }}
-          fi
-      - name: Package
-        shell: bash
-        run: |
-          tar -czf "mwc-${RELEASE_TAG}-${{ matrix.target }}.tar.gz" \
-            -C "target/${{ matrix.target }}/release" mwc \
-            -C "$GITHUB_WORKSPACE" completions
+          target: ${{ matrix.target }}
+          cross: ${{ matrix.cross }}
+          asset: mwc-${{ env.RELEASE_TAG }}-${{ matrix.target }}.tar.gz
       - uses: actions/upload-artifact@v4
         with:
           name: mwc-${{ matrix.target }}
           path: mwc-${{ env.RELEASE_TAG }}-${{ matrix.target }}.tar.gz
 
+  build-macos-retry:
+    name: retry build aarch64-apple-darwin
+    needs: build
+    # GitHub cancels a job that waits about fifteen minutes for an arm64
+    # macOS runner. Without a second attempt a busy macOS pool would block
+    # every rolling release, so give the target one more window.
+    if: always() && needs.build.result != 'success'
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/build-mwc
+        with:
+          target: aarch64-apple-darwin
+          cross: "false"
+          asset: mwc-${{ env.RELEASE_TAG }}-aarch64-apple-darwin.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          # A different name so a retry after a Linux failure cannot collide
+          # with the artifact the first attempt already uploaded.
+          name: mwc-aarch64-apple-darwin-retry
+          path: mwc-${{ env.RELEASE_TAG }}-aarch64-apple-darwin.tar.gz
+
   publish:
     name: publish rolling
-    needs: build
+    needs:
+      - build
+      - build-macos-retry
+    if: always()
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
+        # An empty download is reported by the target check with a usable
+        # message instead of the action's own error.
+        continue-on-error: true
         with:
           path: dist
           merge-multiple: true
+      - name: Require every target
+        shell: bash
+        run: |
+          status=0
+          for target in x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu aarch64-apple-darwin; do
+            file="dist/mwc-${RELEASE_TAG}-${target}.tar.gz"
+            if [ ! -f "$file" ]; then
+              echo "::error::missing $file; keeping the previous rolling release"
+              status=1
+            fi
+          done
+          exit "$status"
       - name: Write the release notes
         shell: bash
         run: |

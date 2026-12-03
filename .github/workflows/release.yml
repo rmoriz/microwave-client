@@ -16,47 +16,24 @@ jobs:
         include:
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
-            cross: false
+            cross: "false"
           - os: ubuntu-latest
             target: aarch64-unknown-linux-gnu
-            cross: true
+            cross: "true"
           - os: macos-latest
             target: aarch64-apple-darwin
-            cross: false
+            cross: "false"
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/build-mwc
         with:
-          targets: ${{ matrix.target }}
-      - name: Install cross
-        if: matrix.cross
-        uses: taiki-e/install-action@v2
-        with:
-          tool: cross
-      - name: Describe the build
-        id: describe
-        shell: bash
-        run: echo "value=$(git describe --tags --always --dirty)" >> "$GITHUB_OUTPUT"
-      - name: Build
-        shell: bash
-        env:
-          MWC_GIT_DESCRIBE: ${{ steps.describe.outputs.value }}
-        run: |
-          if [ "${{ matrix.cross }}" = "true" ]; then
-            cross build --release -p microwave-client --target ${{ matrix.target }}
-          else
-            cargo build --release -p microwave-client --target ${{ matrix.target }}
-          fi
-      - name: Package
-        shell: bash
-        run: |
-          tag="${GITHUB_REF_NAME}"
-          tar -czf "mwc-${tag}-${{ matrix.target }}.tar.gz" \
-            -C "target/${{ matrix.target }}/release" mwc \
-            -C "$GITHUB_WORKSPACE" completions
+          target: ${{ matrix.target }}
+          cross: ${{ matrix.cross }}
+          asset: mwc-${{ github.ref_name }}-${{ matrix.target }}.tar.gz
       - uses: softprops/action-gh-release@v2
         with:
           files: mwc-*.tar.gz

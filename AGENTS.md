@@ -60,6 +60,7 @@ License: AGPL-3.0-only. Rust 1.94, edition 2021.
 | `fixtures/` | signing keys, cookbook fixtures, encrypted data bag fixtures |
 | `completions/` | checked-in bash/zsh completion scripts (regenerate, do not hand-edit) |
 | `.github/workflows/` | `ci.yml`, tag `release.yml`, `rolling.yml` (prerelease from `main`) |
+| `.github/actions/build-mwc/` | composite build+package step shared by both release workflows |
 | `.github/dependabot.yml` | weekly grouped cargo and GitHub Actions updates |
 | `scripts/` | one-time fixture generators (Ruby/Chef; not needed by CI) |
 
@@ -76,7 +77,10 @@ cargo clippy --workspace --all-targets -- -D warnings
 enough. CI runs these commands on Linux only. Release artifacts are built for
 Linux x86_64/aarch64 and macOS aarch64: on `v*` tags, and as a `rolling`
 prerelease on every push to `main`. Both workflows stamp `MWC_GIT_DESCRIBE`
-into `mwc --version` and put `completions/` in the tarball.
+into `mwc --version` and put `completions/` in the tarball. A rolling run
+retries the macOS leg once, because GitHub cancels a job that waits about
+fifteen minutes for an arm64 macOS runner; the publish job replaces the
+release only when all three tarballs exist.
 
 The checked-in completions are behavioral contracts like the fixtures: after
 changing the clap tree, regenerate them with

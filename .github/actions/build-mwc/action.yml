@@ -1,0 +1,47 @@
+name: build mwc
+description: Build and package mwc for one target, stamped with git describe.
+
+inputs:
+  target:
+    description: Rust target triple.
+    required: true
+  cross:
+    description: Build with cross (needed for the Linux aarch64 target).
+    required: false
+    default: "false"
+  asset:
+    description: Tarball name to produce in the workspace root.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Install Rust
+      uses: dtolnay/rust-toolchain@stable
+      with:
+        targets: ${{ inputs.target }}
+    - name: Install cross
+      if: inputs.cross == 'true'
+      uses: taiki-e/install-action@v2
+      with:
+        tool: cross
+    - name: Describe the build
+      id: describe
+      shell: bash
+      run: echo "value=$(git describe --tags --always --dirty)" >> "$GITHUB_OUTPUT"
+    - name: Build
+      shell: bash
+      env:
+        MWC_GIT_DESCRIBE: ${{ steps.describe.outputs.value }}
+      run: |
+        if [ "${{ inputs.cross }}" = "true" ]; then
+          cross build --release -p microwave-client --target "${{ inputs.target }}"
+        else
+          cargo build --release -p microwave-client --target "${{ inputs.target }}"
+        fi
+    - name: Package
+      shell: bash
+      run: |
+        tar -czf "${{ inputs.asset }}" \
+          -C "target/${{ inputs.target }}/release" mwc \
+          -C "$GITHUB_WORKSPACE" completions
