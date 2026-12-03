@@ -21,7 +21,7 @@ license = "AGPL-3.0-only"
 
 [workspace.dependencies]
 aes = "0.8"
-aes-gcm = "0.10"
+aes-gcm = "0.11"
 assert_cmd = "2"
 base64 = "0.22"
 cbc = { version = "0.1", features = ["alloc"] }
