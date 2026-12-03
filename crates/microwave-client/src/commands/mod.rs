@@ -9,6 +9,7 @@ pub mod cookbook;
 pub mod data_bag;
 pub mod edit;
 pub mod environment;
+pub mod group;
 pub mod key;
 pub mod node;
 pub mod object_file;

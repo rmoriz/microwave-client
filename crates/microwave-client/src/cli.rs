@@ -12,6 +12,7 @@ use crate::commands::configure::ConfigureArgs;
 use crate::commands::cookbook::CookbookCommand;
 use crate::commands::data_bag::DataArgs;
 use crate::commands::environment::EnvironmentCommand;
+use crate::commands::group::GroupCommand;
 use crate::commands::node::NodeCommand;
 use crate::commands::org::OrgCommand;
 use crate::commands::raw::RawArgs;
@@ -195,6 +196,11 @@ pub enum Commands {
         #[command(subcommand)]
         command: OrgCommand,
     },
+    /// Manage organization groups.
+    Group {
+        #[command(subcommand)]
+        command: GroupCommand,
+    },
     /// Manage data bags.
     Data(DataArgs),
     /// List recipes known to the server.
@@ -324,6 +330,7 @@ pub fn run() -> i32 {
             Commands::Client { command } => commands::client::run(&session, command).await,
             Commands::User { command } => commands::user::run(&session, command).await,
             Commands::Org { command } => commands::org::run(&session, command).await,
+            Commands::Group { command } => commands::group::run(&session, command).await,
             Commands::Data(args) => commands::data_bag::run(&session, args.command).await,
             Commands::Recipe { command } => commands::recipe::run(&session, command).await,
             Commands::Tag { command } => commands::tag::run(&session, command).await,
