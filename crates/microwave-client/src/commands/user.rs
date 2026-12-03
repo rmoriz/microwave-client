@@ -7,15 +7,17 @@
 use std::path::PathBuf;
 
 use clap::{Args, Subcommand};
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use crate::commands::key;
-use crate::commands::{list_map, print_value, CliError, Session};
+use crate::commands::{list_map, print_value, valid_knife_name, CliError, Session};
 use crate::editor::{self, EditOptions};
+use crate::exit;
+use microwave_client_admin::group::{group_body, group_path, parse_group, remove_member, Group};
 use microwave_client_admin::user::{
-    create_body, user_organizations_path, user_path, version_rejected, NewUser,
+    create_body, password_body, user_organizations_path, user_path, version_rejected, NewUser,
 };
-use microwave_client_admin::valid_name;
+use microwave_client_admin::MemberType;
 use microwave_client_api::{redact_secrets, ApiError};
 
 #[derive(Debug, Args)]
@@ -74,11 +76,57 @@ pub struct CreateArgs {
     /// Do not let the server generate a key pair.
     #[arg(long = "prevent-keygen")]
     pub prevent_keygen: bool,
+
+    /// Also associate the new user with this organization.
+    #[arg(short = 'o', long = "orgname")]
+    pub orgname: Option<String>,
 }
 
 #[derive(Debug, Args)]
 pub struct EditArgs {
     pub name: String,
+}
+
+#[derive(Debug, Args)]
+pub struct DeleteArgs {
+    pub name: String,
+
+    /// Remove the user from the admins groups of the organizations they
+    /// administer instead of failing.
+    #[arg(short = 'R', long = "remove-from-admin-groups")]
+    pub remove_from_admin_groups: bool,
+
+    /// Delete only the global user; skip the organization membership checks.
+    #[arg(long = "no-disassociate-user")]
+    pub no_disassociate_user: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct PasswordArgs {
+    pub name: String,
+
+    /// The new password. Omit it with --enable-external-auth.
+    pub password: Option<String>,
+
+    /// Disable local recovery authentication (external auth such as LDAP).
+    #[arg(long = "enable-external-auth")]
+    pub enable_external_auth: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct ReregisterArgs {
+    pub name: String,
+
+    /// Write the new private key to this file instead of stdout.
+    #[arg(short = 'f', long = "file")]
+    pub file: Option<PathBuf>,
+}
+
+#[derive(Debug, Args)]
+pub struct DissociateArgs {
+    /// The users to remove from the configured organization.
+    #[arg(required = true, value_name = "USER")]
+    pub names: Vec<String>,
 }
 
 #[derive(Debug, Subcommand)]
@@ -91,6 +139,14 @@ pub enum UserCommand {
     Create(CreateArgs),
     /// Edit a global user.
     Edit(EditArgs),
+    /// Delete a global user.
+    Delete(DeleteArgs),
+    /// Set a user's password or external authentication mode.
+    Password(PasswordArgs),
+    /// Generate a new key pair for a user.
+    Reregister(ReregisterArgs),
+    /// Remove users from the configured organization.
+    Dissociate(DissociateArgs),
 }
 
 pub async fn run(session: &Session, command: UserCommand) -> Result<(), CliError> {
@@ -99,6 +155,10 @@ pub async fn run(session: &Session, command: UserCommand) -> Result<(), CliError
         UserCommand::Show(args) => show(session, args).await,
         UserCommand::Create(args) => create(session, args).await,
         UserCommand::Edit(args) => edit(session, args).await,
+        UserCommand::Delete(args) => delete(session, args).await,
+        UserCommand::Password(args) => password(session, args).await,
+        UserCommand::Reregister(args) => reregister(session, args).await,
+        UserCommand::Dissociate(args) => dissociate(session, args).await,
     }
 }
 
@@ -119,7 +179,12 @@ async fn show(session: &Session, args: ShowArgs) -> Result<(), CliError> {
         if let Some(object) = user.as_object_mut() {
             object.insert(
                 "organizations".to_string(),
-                Value::Array(organization_names(&organizations)),
+                Value::Array(
+                    organization_names(&organizations)
+                        .into_iter()
+                        .map(Value::String)
+                        .collect(),
+                ),
             );
         }
     }
@@ -133,6 +198,10 @@ async fn create(session: &Session, args: CreateArgs) -> Result<(), CliError> {
             "You cannot pass --user-key and --prevent-keygen".to_string(),
         ));
     }
+    let org = match &args.orgname {
+        Some(org) => Some(valid_knife_name("organization", org)?),
+        None => None,
+    };
     let password = args.password.as_deref().ok_or_else(|| {
         CliError::Message("You must provide a password with --password".to_string())
     })?;
@@ -157,6 +226,11 @@ async fn create(session: &Session, args: CreateArgs) -> Result<(), CliError> {
         public_key: public_key.as_deref(),
     });
     let created = post_user(session, &body).await?;
+
+    if let Some(org) = org {
+        let root = session.root_api().await?;
+        crate::commands::org::associate(root, org, name).await?;
+    }
 
     println!("Created {name}");
     if let Some(private_key) = key::private_key(&created) {
@@ -219,7 +293,184 @@ async fn edit(session: &Session, args: EditArgs) -> Result<(), CliError> {
     Ok(())
 }
 
-fn organization_names(value: &Value) -> Vec<Value> {
+async fn delete(session: &Session, args: DeleteArgs) -> Result<(), CliError> {
+    let name = valid_user_name(&args.name)?;
+    if !session.confirm(&format!("Do you want to delete the user {name}"), false)? {
+        return Err(CliError::Exit(exit::ERROR, String::new()));
+    }
+
+    let root = session.root_api().await?;
+    if !args.no_disassociate_user {
+        let organizations = root.get_json(&user_organizations_path(name)).await?;
+        let orgs = organization_names(&organizations);
+        if !orgs.is_empty() {
+            let (admin_orgs, empty_orgs, groups) = admin_memberships(session, &orgs, name).await?;
+
+            if !admin_orgs.is_empty() && !args.remove_from_admin_groups {
+                return Err(CliError::Message(admin_group_member_message(
+                    name,
+                    &admin_orgs,
+                )));
+            }
+            if !empty_orgs.is_empty() {
+                return Err(CliError::Message(empty_admin_group_message(
+                    name,
+                    &empty_orgs,
+                )));
+            }
+            if args.remove_from_admin_groups {
+                for (org, mut group) in groups {
+                    let api = session.org_api(&org).await?;
+                    if remove_member(&mut group, MemberType::User, name) {
+                        api.put_json(&group_path("admins"), &group_body(&group))
+                            .await?;
+                        eprintln!("Removing {name} from admins group of '{org}'");
+                    }
+                }
+            }
+            for org in &orgs {
+                let api = session.org_api(org).await?;
+                api.delete(&user_path(name)).await?;
+            }
+        }
+    }
+
+    root.delete(&user_path(name)).await?;
+    println!("Deleted user[{name}]");
+    Ok(())
+}
+
+/// Check the `admins` group of every organization for the user.
+///
+/// Returns the organizations where the user is an admin, the organizations
+/// where removing the user would empty the group, and the groups to rewrite.
+async fn admin_memberships(
+    session: &Session,
+    orgs: &[String],
+    name: &str,
+) -> Result<(Vec<String>, Vec<String>, Vec<(String, Group)>), CliError> {
+    let mut admin_orgs = Vec::new();
+    let mut empty_orgs = Vec::new();
+    let mut groups = Vec::new();
+    for org in orgs {
+        let api = session.org_api(org).await?;
+        let group = parse_group(&api.get_json(&group_path("admins")).await?)?;
+        if !group.actors.users.iter().any(|member| member == name) {
+            continue;
+        }
+        if group.actors.users.iter().all(|member| member == name)
+            && group.actors.clients.is_empty()
+            && group.actors.groups.is_empty()
+        {
+            empty_orgs.push(org.clone());
+        }
+        admin_orgs.push(org.clone());
+        groups.push((org.clone(), group));
+    }
+    Ok((admin_orgs, empty_orgs, groups))
+}
+
+fn admin_group_member_message(name: &str, orgs: &[String]) -> String {
+    let list: String = orgs.iter().map(|org| format!("- {org}\n")).collect();
+    format!(
+        "{name} is in the 'admins' group of the following organization(s):\n\n{list}\n\
+         Run this command again with the --remove-from-admin-groups option to\n\
+         remove the user from these admin group(s) automatically."
+    )
+}
+
+fn empty_admin_group_message(name: &str, orgs: &[String]) -> String {
+    let list: String = orgs.iter().map(|org| format!("- {org}\n")).collect();
+    format!(
+        "{name} is the only member of the 'admins' group of the following organization(s):\n\n\
+         {list}\nRemoving the only administrator of an organization can break it.\n\
+         Assign additional users or groups to the admin group(s) before deleting this user."
+    )
+}
+
+async fn password(session: &Session, args: PasswordArgs) -> Result<(), CliError> {
+    let name = valid_user_name(&args.name)?;
+    if args.enable_external_auth && args.password.is_some() {
+        return Err(CliError::Message(
+            "Note that --enable-external-auth cannot be passed with a password".to_string(),
+        ));
+    }
+    if !args.enable_external_auth && args.password.is_none() {
+        return Err(CliError::Message(
+            "You must pass two arguments: USER and PASSWORD, or --enable-external-auth".to_string(),
+        ));
+    }
+
+    // External auth disables local recovery authentication; a password enables
+    // it again. The payload layer applies no policy, so the command decides.
+    let body = password_body(args.password.as_deref(), !args.enable_external_auth);
+    session
+        .root_api()
+        .await?
+        .put_json(&user_path(name), &body)
+        .await?;
+    println!("Authentication info updated for {name}.");
+    Ok(())
+}
+
+async fn reregister(session: &Session, args: ReregisterArgs) -> Result<(), CliError> {
+    let name = valid_user_name(&args.name)?;
+    if let Some(path) = &args.file {
+        // Check before rotating the key: a failed write would leave the user
+        // with a key nobody saved.
+        key::check_writable(path)?;
+    }
+
+    // `Chef::UserV1#reregister` only works against API version 0; the version
+    // header is part of the signature, so this needs its own client.
+    let api = session.root_api_versioned("0").await?;
+    let updated = match api
+        .put_json(&user_path(name), &json!({"private_key": true}))
+        .await
+    {
+        Ok(updated) => updated,
+        Err(ApiError::Server { status, message }) if version_rejected(status, &message) => {
+            return Err(CliError::Message(format!(
+                "`user reregister` needs API version 0, which this server rejects: {message}"
+            )))
+        }
+        Err(error) => return Err(error.into()),
+    };
+
+    let private_key = key::private_key(&updated)
+        .ok_or_else(|| CliError::Message("the server did not return a private key".to_string()))?;
+    match &args.file {
+        Some(path) => key::write_private_key(path, private_key)?,
+        None => println!("{private_key}"),
+    }
+    Ok(())
+}
+
+async fn dissociate(session: &Session, args: DissociateArgs) -> Result<(), CliError> {
+    let mut names = Vec::with_capacity(args.names.len());
+    for name in &args.names {
+        names.push(valid_user_name(name)?.to_string());
+    }
+
+    if !session.confirm(
+        &format!(
+            "Are you sure you want to dissociate the following users: {}",
+            names.join(", ")
+        ),
+        false,
+    )? {
+        return Err(CliError::Exit(exit::ERROR, String::new()));
+    }
+
+    let api = session.api().await?;
+    for name in &names {
+        api.delete(&user_path(name)).await?;
+        println!("Dissociated {name}.");
+    }
+    Ok(())
+}
+
+fn organization_names(value: &Value) -> Vec<String> {
     value
         .as_array()
         .map(|organizations| {
@@ -231,7 +482,7 @@ fn organization_names(value: &Value) -> Vec<Value> {
                         .and_then(|organization| organization.get("name"))
                         .or_else(|| organization.get("name"))
                         .and_then(Value::as_str)
-                        .map(|name| Value::String(name.to_string()))
+                        .map(str::to_string)
                 })
                 .collect()
         })
@@ -240,10 +491,5 @@ fn organization_names(value: &Value) -> Vec<Value> {
 
 /// The Knife name rule, minus the paths that would escape the `users` segment.
 fn valid_user_name(name: &str) -> Result<&str, CliError> {
-    if name == "." || name == ".." || !valid_name(name) {
-        return Err(CliError::Message(format!(
-            "invalid user name {name:?}: use letters, digits, '-', '_' and '.'"
-        )));
-    }
-    Ok(name)
+    valid_knife_name("user", name)
 }

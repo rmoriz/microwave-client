@@ -415,6 +415,590 @@ async fn user_edit_unchanged_sends_no_put() {
     );
 }
 
+fn wire(requests: &[wiremock::Request]) -> Vec<String> {
+    requests
+        .iter()
+        .map(|request| format!("{} {}", request.method.as_str(), request.url.path()))
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn user_delete_refuses_an_admin_group_member_without_remove_from_admin_groups() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/users/bob/organizations"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!([{"organization": {"name": "acme"}}])),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/organizations/acme/groups/admins"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "groupname": "admins",
+            "orgname": "acme",
+            "actors": {"users": ["pivotal", "bob"], "clients": [], "groups": []}
+        })))
+        .mount(&server)
+        .await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (home, key) = setup(dir.path());
+
+    mwc(&server, &home, &key)
+        .args(["-y", "user", "delete", "bob"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("- acme"))
+        .stderr(predicate::str::contains("--remove-from-admin-groups"));
+
+    let requests = server.received_requests().await.unwrap();
+    assert_eq!(
+        wire(&requests),
+        [
+            "GET /users/bob/organizations",
+            "GET /organizations/acme/groups/admins"
+        ]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn user_delete_remove_from_admin_groups_precedes_disassociation_and_deletion() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/users/bob/organizations"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!([{"organization": {"name": "acme"}}])),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/organizations/acme/groups/admins"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "groupname": "admins",
+            "orgname": "acme",
+            "actors": {"users": ["pivotal", "bob"], "clients": [], "groups": []}
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("PUT"))
+        .and(path("/organizations/acme/groups/admins"))
+        .and(body_json(json!({
+            "groupname": "admins",
+            "orgname": "acme",
+            "actors": {"users": ["pivotal"], "clients": [], "groups": []}
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .mount(&server)
+        .await;
+    Mock::given(method("DELETE"))
+        .and(path("/organizations/acme/users/bob"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .mount(&server)
+        .await;
+    Mock::given(method("DELETE"))
+        .and(path("/users/bob"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .mount(&server)
+        .await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (home, key) = setup(dir.path());
+
+    mwc(&server, &home, &key)
+        .args(["-y", "user", "delete", "bob", "-R"])
+        .assert()
+        .code(0)
+        .stderr(predicate::str::contains(
+            "Removing bob from admins group of 'acme'",
+        ));
+
+    let requests = server.received_requests().await.unwrap();
+    assert_eq!(
+        wire(&requests),
+        [
+            "GET /users/bob/organizations",
+            "GET /organizations/acme/groups/admins",
+            "PUT /organizations/acme/groups/admins",
+            "DELETE /organizations/acme/users/bob",
+            "DELETE /users/bob"
+        ]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn user_delete_refuses_to_empty_the_admins_group() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/users/bob/organizations"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!([{"organization": {"name": "acme"}}])),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/organizations/acme/groups/admins"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "groupname": "admins",
+            "orgname": "acme",
+            "actors": {"users": ["bob"], "clients": [], "groups": []}
+        })))
+        .mount(&server)
+        .await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (home, key) = setup(dir.path());
+
+    mwc(&server, &home, &key)
+        .args(["-y", "user", "delete", "bob", "-R"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("only member"))
+        .stderr(predicate::str::contains("- acme"));
+
+    let requests = server.received_requests().await.unwrap();
+    assert!(requests
+        .iter()
+        .all(|request| request.method.as_str() == "GET"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn user_delete_declined_confirmation_sends_nothing() {
+    let server = MockServer::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (home, key) = setup(dir.path());
+
+    mwc(&server, &home, &key)
+        .args(["user", "delete", "bob"])
+        .write_stdin("n\n")
+        .assert()
+        .code(1);
+
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn user_delete_without_disassociation_only_deletes_the_root_user() {
+    let server = MockServer::start().await;
+    Mock::given(method("DELETE"))
+        .and(path("/users/bob"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .mount(&server)
+        .await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (home, key) = setup(dir.path());
+
+    mwc(&server, &home, &key)
+        .args(["-y", "user", "delete", "bob", "--no-disassociate-user"])
+        .assert()
+        .code(0);
+
+    let requests = server.received_requests().await.unwrap();
+    assert_eq!(wire(&requests), ["DELETE /users/bob"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn user_password_puts_the_password_and_the_recovery_flag() {
+    let server = MockServer::start().await;
+    Mock::given(method("PUT"))
+        .and(path("/users/bob"))
+        .and(body_json(json!({
+            "password": "s3cret",
+            "recovery_authentication_enabled": true
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .mount(&server)
+        .await;
+    Mock::given(method("PUT"))
+        .and(path("/users/bob"))
+        .and(body_json(json!({
+            "recovery_authentication_enabled": false
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .mount(&server)
+        .await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (home, key) = setup(dir.path());
+
+    mwc(&server, &home, &key)
+        .args(["user", "password", "bob", "s3cret"])
+        .assert()
+        .code(0)
+        .stdout(predicate::str::contains(
+            "Authentication info updated for bob.",
+        ));
+
+    mwc(&server, &home, &key)
+        .args(["user", "password", "bob", "--enable-external-auth"])
+        .assert()
+        .code(0)
+        .stdout(predicate::str::contains(
+            "Authentication info updated for bob.",
+        ));
+
+    let requests = server.received_requests().await.unwrap();
+    assert_eq!(wire(&requests), ["PUT /users/bob", "PUT /users/bob"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn user_password_rejects_missing_or_conflicting_arguments() {
+    let server = MockServer::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (home, key) = setup(dir.path());
+
+    mwc(&server, &home, &key)
+        .args(["user", "password", "bob"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("You must pass two arguments"));
+
+    mwc(&server, &home, &key)
+        .args([
+            "user",
+            "password",
+            "bob",
+            "s3cret",
+            "--enable-external-auth",
+        ])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains(
+            "--enable-external-auth cannot be passed with a password",
+        ));
+
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn user_reregister_writes_a_version_zero_key_to_the_file_only() {
+    let server = MockServer::start().await;
+    Mock::given(method("PUT"))
+        .and(path("/users/bob"))
+        .and(header("x-ops-server-api-version", "0"))
+        .and(body_json(json!({"private_key": true})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "private_key": "-----BEGIN RSA PRIVATE KEY-----\nnew\n-----END RSA PRIVATE KEY-----\n"
+        })))
+        .mount(&server)
+        .await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (home, key) = setup(dir.path());
+    let out = dir.path().join("bob.pem");
+
+    mwc(&server, &home, &key)
+        .args(["user", "reregister", "bob", "-f", out.to_str().unwrap()])
+        .assert()
+        .code(0)
+        .stdout("");
+
+    let written = std::fs::read_to_string(&out).unwrap();
+    assert!(written.contains("BEGIN RSA PRIVATE KEY"), "{written}");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            std::fs::metadata(&out).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+
+    let requests = server.received_requests().await.unwrap();
+    assert_eq!(wire(&requests), ["PUT /users/bob"]);
+    assert_eq!(
+        requests[0]
+            .headers
+            .get("x-ops-server-api-version")
+            .unwrap()
+            .to_str()
+            .unwrap(),
+        "0"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn user_reregister_prints_the_key_to_stdout_without_a_file() {
+    let server = MockServer::start().await;
+    Mock::given(method("PUT"))
+        .and(path("/users/bob"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "private_key": "-----BEGIN RSA PRIVATE KEY-----\nnew\n-----END RSA PRIVATE KEY-----\n"
+        })))
+        .mount(&server)
+        .await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (home, key) = setup(dir.path());
+
+    mwc(&server, &home, &key)
+        .args(["user", "reregister", "bob"])
+        .assert()
+        .code(0)
+        .stdout(predicate::str::contains("BEGIN RSA PRIVATE KEY"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn user_create_with_orgname_associates_and_accepts_the_request() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/users"))
+        .respond_with(ResponseTemplate::new(201).set_body_json(json!({
+            "uri": "http://chef/users/bob",
+            "chef_key": {
+                "name": "default",
+                "private_key": "-----BEGIN RSA PRIVATE KEY-----\nnew\n-----END RSA PRIVATE KEY-----\n"
+            }
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/organizations/acme/association_requests"))
+        .and(body_json(json!({"user": "bob"})))
+        .respond_with(ResponseTemplate::new(201).set_body_json(json!({
+            "uri": "http://chef/organizations/acme/association_requests/abc123"
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("PUT"))
+        .and(path("/users/bob/association_requests/abc123"))
+        .and(body_json(json!({"response": "accept"})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .mount(&server)
+        .await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (home, key) = setup(dir.path());
+    let out = dir.path().join("bob.pem");
+
+    mwc(&server, &home, &key)
+        .args([
+            "user",
+            "create",
+            "bob",
+            "--email",
+            "bob@example.com",
+            "--password",
+            "s3cret",
+            "--orgname",
+            "acme",
+            "-f",
+            out.to_str().unwrap(),
+        ])
+        .assert()
+        .code(0)
+        .stdout(predicate::str::contains("Created bob"));
+
+    let requests = server.received_requests().await.unwrap();
+    assert_eq!(
+        wire(&requests),
+        [
+            "POST /users",
+            "POST /organizations/acme/association_requests",
+            "PUT /users/bob/association_requests/abc123"
+        ]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn user_dissociate_deletes_the_org_membership() {
+    let server = MockServer::start().await;
+    Mock::given(method("DELETE"))
+        .and(path("/organizations/e2e/users/bob"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .mount(&server)
+        .await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (home, key) = setup(dir.path());
+
+    mwc(&server, &home, &key)
+        .args(["-y", "user", "dissociate", "bob"])
+        .assert()
+        .code(0);
+
+    let requests = server.received_requests().await.unwrap();
+    assert_eq!(wire(&requests), ["DELETE /organizations/e2e/users/bob"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn org_user_add_admin_associates_and_adds_both_admin_groups() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/organizations/acme/association_requests"))
+        .and(body_json(json!({"user": "bob"})))
+        .respond_with(ResponseTemplate::new(201).set_body_json(json!({
+            "uri": "http://chef/organizations/acme/association_requests/abc123"
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("PUT"))
+        .and(path("/users/bob/association_requests/abc123"))
+        .and(body_json(json!({"response": "accept"})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/organizations/acme/groups/admins"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "groupname": "admins",
+            "orgname": "acme",
+            "actors": {"users": ["pivotal"], "clients": [], "groups": []}
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("PUT"))
+        .and(path("/organizations/acme/groups/admins"))
+        .and(body_json(json!({
+            "groupname": "admins",
+            "orgname": "acme",
+            "actors": {"users": ["pivotal", "bob"], "clients": [], "groups": []}
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/organizations/acme/groups/billing-admins"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "groupname": "billing-admins",
+            "orgname": "acme",
+            "actors": {"users": [], "clients": [], "groups": []}
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("PUT"))
+        .and(path("/organizations/acme/groups/billing-admins"))
+        .and(body_json(json!({
+            "groupname": "billing-admins",
+            "orgname": "acme",
+            "actors": {"users": ["bob"], "clients": [], "groups": []}
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .mount(&server)
+        .await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (home, key) = setup(dir.path());
+
+    mwc(&server, &home, &key)
+        .args(["org", "user", "add", "acme", "bob", "--admin"])
+        .assert()
+        .code(0)
+        .stdout(predicate::str::contains(
+            "User bob is added to admins and billing-admins group",
+        ));
+
+    let requests = server.received_requests().await.unwrap();
+    assert_eq!(
+        wire(&requests),
+        [
+            "POST /organizations/acme/association_requests",
+            "PUT /users/bob/association_requests/abc123",
+            "GET /organizations/acme/groups/admins",
+            "PUT /organizations/acme/groups/admins",
+            "GET /organizations/acme/groups/billing-admins",
+            "PUT /organizations/acme/groups/billing-admins"
+        ]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn org_user_remove_force_removes_admin_groups_then_dissociates() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/organizations/acme/groups/admins"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "groupname": "admins",
+            "orgname": "acme",
+            "actors": {"users": ["bob", "pivotal"], "clients": [], "groups": []}
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("PUT"))
+        .and(path("/organizations/acme/groups/admins"))
+        .and(body_json(json!({
+            "groupname": "admins",
+            "orgname": "acme",
+            "actors": {"users": ["pivotal"], "clients": [], "groups": []}
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/organizations/acme/groups/billing-admins"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "groupname": "billing-admins",
+            "orgname": "acme",
+            "actors": {"users": ["bob"], "clients": [], "groups": []}
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("PUT"))
+        .and(path("/organizations/acme/groups/billing-admins"))
+        .and(body_json(json!({
+            "groupname": "billing-admins",
+            "orgname": "acme",
+            "actors": {"users": [], "clients": [], "groups": []}
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .mount(&server)
+        .await;
+    Mock::given(method("DELETE"))
+        .and(path("/organizations/acme/users/bob"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .mount(&server)
+        .await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (home, key) = setup(dir.path());
+
+    mwc(&server, &home, &key)
+        .args(["-y", "org", "user", "remove", "acme", "bob", "--force"])
+        .assert()
+        .code(0);
+
+    let requests = server.received_requests().await.unwrap();
+    assert_eq!(
+        wire(&requests),
+        [
+            "GET /organizations/acme/groups/admins",
+            "PUT /organizations/acme/groups/admins",
+            "GET /organizations/acme/groups/billing-admins",
+            "PUT /organizations/acme/groups/billing-admins",
+            "DELETE /organizations/acme/users/bob"
+        ]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn org_user_remove_force_refuses_to_empty_the_admins_group() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/organizations/acme/groups/admins"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "groupname": "admins",
+            "orgname": "acme",
+            "actors": {"users": ["bob"], "clients": [], "groups": []}
+        })))
+        .mount(&server)
+        .await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (home, key) = setup(dir.path());
+
+    mwc(&server, &home, &key)
+        .args(["-y", "org", "user", "remove", "acme", "bob", "--force"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("leave it empty"));
+
+    let requests = server.received_requests().await.unwrap();
+    assert!(requests
+        .iter()
+        .all(|request| request.method.as_str() == "GET"));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn invalid_user_names_fail_before_any_request() {
     let server = MockServer::start().await;

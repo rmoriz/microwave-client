@@ -12,6 +12,7 @@ pub mod environment;
 pub mod key;
 pub mod node;
 pub mod object_file;
+pub mod org;
 pub mod raw;
 pub mod recipe;
 pub mod role;
@@ -190,6 +191,8 @@ pub enum CliError {
     #[error("{0}")]
     DataBag(#[from] microwave_client_data_bag::DataBagError),
     #[error("{0}")]
+    Admin(#[from] microwave_client_admin::AdminError),
+    #[error("{0}")]
     Json(#[from] serde_json::Error),
     #[error("{0}")]
     Editor(#[from] crate::editor::EditorError),
@@ -237,4 +240,18 @@ pub async fn list_map(session: &Session, path: &str, with_uri: bool) -> Result<(
         let value = Value::Array(names.into_iter().map(Value::String).collect());
         emit(session, &value, text)
     }
+}
+
+/// Validate a Knife name and reject the `.`/`..` path segments.
+///
+/// This is the shared validation for the admin commands: the name rule keeps
+/// out `/` and whitespace, and the two dot names would climb out of the URL
+/// segment even though the rule accepts them.
+pub(crate) fn valid_knife_name<'a>(kind: &str, name: &'a str) -> Result<&'a str, CliError> {
+    if name == "." || name == ".." || !microwave_client_admin::valid_name(name) {
+        return Err(CliError::Message(format!(
+            "invalid {kind} name {name:?}: use letters, digits, '-', '_' and '.'"
+        )));
+    }
+    Ok(name)
 }
