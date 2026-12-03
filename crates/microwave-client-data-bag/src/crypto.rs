@@ -1,12 +1,12 @@
 //! Chef-compatible v1/v2/v3 encryption and decryption.
 
 use aes::Aes256;
-use aes_gcm::aead::AeadInPlace;
+use aes_gcm::aead::AeadInOut;
 use aes_gcm::{Aes256Gcm, KeyInit, Nonce, Tag};
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 use cbc::cipher::block_padding::Pkcs7;
-use cbc::cipher::{BlockDecryptMut, BlockEncryptMut, KeyIvInit};
+use cbc::cipher::{BlockModeDecrypt, BlockModeEncrypt, KeyIvInit};
 use hmac::{Hmac, Mac};
 use rand::RngCore;
 use serde_json::{json, Map, Value};
@@ -98,7 +98,7 @@ fn encrypt_value_with_iv(
             let cipher_iv = iv;
             let ciphertext = cbc::Encryptor::<Aes256>::new_from_slices(&key, cipher_iv)
                 .map_err(|error| DataBagError::Encrypt(error.to_string()))?
-                .encrypt_padded_vec_mut::<Pkcs7>(&plaintext);
+                .encrypt_padded_vec::<Pkcs7>(&plaintext);
             let encoded = STANDARD.encode(&ciphertext);
             let mut envelope = json!({
                 "encrypted_data": encoded,
@@ -118,9 +118,11 @@ fn encrypt_value_with_iv(
             let key = aes_key(secret);
             let cipher = Aes256Gcm::new_from_slice(&key)
                 .map_err(|error| DataBagError::Encrypt(error.to_string()))?;
+            let nonce = Nonce::try_from(iv)
+                .map_err(|_| DataBagError::Encrypt("GCM nonce must be 12 bytes".into()))?;
             let mut buffer = plaintext;
             let tag = cipher
-                .encrypt_in_place_detached(Nonce::from_slice(iv), b"", &mut buffer)
+                .encrypt_inout_detached(&nonce, b"", buffer.as_mut_slice().into())
                 .map_err(|error| DataBagError::Encrypt(error.to_string()))?;
             Ok(json!({
                 "encrypted_data": STANDARD.encode(&buffer),
@@ -134,7 +136,7 @@ fn encrypt_value_with_iv(
 }
 
 fn hmac(secret: &Secret, message: &[u8]) -> [u8; 32] {
-    let mut mac = <HmacSha256 as Mac>::new_from_slice(secret.bytes())
+    let mut mac = <HmacSha256 as hmac::KeyInit>::new_from_slice(secret.bytes())
         .expect("HMAC accepts keys of any length");
     mac.update(message);
     mac.finalize().into_bytes().into()
@@ -195,7 +197,7 @@ pub fn decrypt_value(value: &Value, secret: &Secret) -> Result<Value, DataBagErr
             let key = aes_key(secret);
             let plaintext = cbc::Decryptor::<Aes256>::new_from_slices(&key, &iv)
                 .map_err(|error| DataBagError::Decrypt(error.to_string()))?
-                .decrypt_padded_vec_mut::<Pkcs7>(&ciphertext)
+                .decrypt_padded_vec::<Pkcs7>(&ciphertext)
                 .map_err(|error| {
                     DataBagError::Decrypt(format!(
                         "invalid padding (the provided key is incorrect): {error}"
@@ -225,13 +227,12 @@ pub fn decrypt_value(value: &Value, secret: &Secret) -> Result<Value, DataBagErr
             let key = aes_key(secret);
             let cipher = Aes256Gcm::new_from_slice(&key)
                 .map_err(|error| DataBagError::Decrypt(error.to_string()))?;
+            let nonce = Nonce::try_from(nonce.as_slice())
+                .map_err(|_| DataBagError::InvalidEnvelope("GCM nonce must be 12 bytes".into()))?;
+            let tag = Tag::try_from(tag.as_slice())
+                .map_err(|_| DataBagError::InvalidEnvelope("GCM tag must be 16 bytes".into()))?;
             cipher
-                .decrypt_in_place_detached(
-                    Nonce::from_slice(&nonce),
-                    b"",
-                    &mut plaintext,
-                    Tag::from_slice(&tag),
-                )
+                .decrypt_inout_detached(&nonce, b"", plaintext.as_mut_slice().into(), &tag)
                 .map_err(|_| {
                     DataBagError::Decrypt(
                         "invalid authentication tag (the key or the data is wrong)".into(),
@@ -246,7 +247,7 @@ pub fn decrypt_value(value: &Value, secret: &Secret) -> Result<Value, DataBagErr
 fn verify_hmac(object: &Map<String, Value>, secret: &Secret) -> Result<(), DataBagError> {
     let stored = field(object, "encrypted_data")?;
     let expected = decode_b64(field(object, "hmac")?)?;
-    let mut mac = <HmacSha256 as Mac>::new_from_slice(secret.bytes())
+    let mut mac = <HmacSha256 as hmac::KeyInit>::new_from_slice(secret.bytes())
         .map_err(|error| DataBagError::Decrypt(error.to_string()))?;
     mac.update(stored.as_bytes());
     mac.verify_slice(&expected)

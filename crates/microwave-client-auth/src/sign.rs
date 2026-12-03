@@ -5,7 +5,7 @@ use base64::Engine;
 use chrono::{DateTime, SecondsFormat, Utc};
 use rsa::pkcs1v15::SigningKey;
 use rsa::signature::{SignatureEncoding, Signer};
-use rsa::RsaPrivateKey;
+use rsa::PrivateKey;
 use sha2::{Digest, Sha256};
 
 const SIGN_HEADER: &str = "algorithm=sha256;version=1.3;";
@@ -83,7 +83,7 @@ pub fn canonical_string(request: &CanonicalRequest<'_>) -> Result<String, SignEr
 
 /// Sign a request and return the `X-Ops-*` header values.
 pub fn sign_request(
-    key: &RsaPrivateKey,
+    key: &PrivateKey,
     request: &CanonicalRequest<'_>,
 ) -> Result<AuthHeaders, SignError> {
     let canonical = canonical_string(request)?;

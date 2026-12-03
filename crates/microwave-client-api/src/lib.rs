@@ -23,7 +23,7 @@ pub const KNIFE_COMPAT_VERSION: &str = "19.0.153";
 pub struct ApiClient {
     http: reqwest::Client,
     base: String,
-    key: rsa::RsaPrivateKey,
+    key: rsa::PrivateKey,
     client_name: String,
     api_version: String,
     user_agent: String,

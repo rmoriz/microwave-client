@@ -44,7 +44,10 @@ fn mwc(server: &MockServer, home: &Path, key: &Path) -> Command {
 }
 
 fn recipe_checksum() -> String {
-    format!("{:x}", Md5::digest(b"package \"nginx\"\n"))
+    Md5::digest(b"package \"nginx\"\n")
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 async fn mount_happy_path(server: &MockServer) -> (String, String, String) {
