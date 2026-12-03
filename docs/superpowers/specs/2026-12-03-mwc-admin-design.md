@@ -1,7 +1,7 @@
 # Users, groups and ACL administration
 
 - Date: 2026-12-03
-- Status: draft, awaiting approval
+- Status: approved in conversation (dedicated `microwave-client-admin` crate)
 - Scope: full knife parity for the user/group/ACL command surface
 - References: `../knife/lib/chef/knife/{user,group,acl,org}_*.rb`,
   `../chef/lib/chef/user_v1.rb`, `../chef/lib/chef/key.rb`,
@@ -63,23 +63,64 @@ organization. Groups, invitations and ACLs are organization-scoped.
 
 ## Approaches considered
 
-1. **Extend the CLI with `user`, `group`, `acl` and a minimal `org user`
-   surface; add `Session::root_api()` and a small generic ACL module
-   (chosen).** Reuses existing command/editor/UI patterns.
-2. **Separate crates per domain.** More isolation, but these are thin HTTP
-   command layers over the same client; not worth three crates.
-3. **Only support org-scoped users.** Rejected: Chef users and user keys are
-   global; org-scoped paths would be wrong.
+1. **Everything in the CLI crate (original draft).** Rejected: `microwave-client`
+   is already the largest crate (~5.7k lines); the ACL rules, root-URL
+   derivation, user/group payloads and the user-vs-client key actor are
+   testable domain logic, not clap/editor plumbing.
+2. **Separate crates per domain (`user`, `group`, `acl`).** Rejected: they
+   share the ACE types, permission set and root context; three crates would be
+   plumbing without isolation.
+3. **One `microwave-client-admin` crate for the domain logic, with thin CLI
+   command modules (chosen).** Matches the existing crate-per-domain layout
+   (`data-bag`, `cookbook`, `bootstrap`, `ssh`) and keeps HTTP orchestration,
+   editor and output in the CLI crate.
+
+## Crate layout
+
+New workspace member `crates/microwave-client-admin`:
+
+| Module | Contents |
+|---|---|
+| `acl.rs` | object/member/permission enums, granular ACE merging, `/_acl/<perm>` payloads, protected members, bulk name selection (regex) |
+| `user.rs` | user create/update bodies, keygen flags, API v1→v0 fallback decision, password/external-auth body |
+| `group.rs` | member types, name rule, protected groups, actor merge for `PUT /groups/NAME` |
+| `key.rs` | `Actor::{Client, User}` and the `…/keys` path builder |
+| `org.rs` | association-request paths and accept/rescind bodies |
+| `error.rs` | `AdminError` (validation/config/usage) |
+| `lib.rs` | re-exports |
+
+The crate is transport-agnostic: it builds paths (via
+`microwave_client_api::url::object_path`) and JSON payloads and validates
+input, but never creates an HTTP client, reads config or talks to the editor.
+That keeps its tests free of wiremock and lets the CLI reuse the existing
+`emit`/`print_value`/editor flows.
+
+Stays in `crates/microwave-client`:
+
+- `commands/user.rs`, `commands/group.rs`, `commands/acl.rs`, `commands/org.rs`
+  (clap args, confirmation, editor, output, HTTP calls).
+- `Session::root_api()` / `Session::org_api(org)` (clone the config, swap the
+  server URL, build an `ApiClient`; cached like `api`).
+- Generalizing `commands/key.rs` to accept `Actor` from the admin crate.
+
+Stays in `crates/microwave-client-config`:
+
+- `Config::chef_server_root()` — explicit `chef_server_root`
+  (top-level or `knife[...]`) wins, otherwise strip a trailing
+  `/organizations/<org>` from `chef_server_url` and keep any other path prefix.
+  Unit-tested there, next to the other URL handling.
+
+`microwave-client-api` is unchanged.
 
 ## Design
 
 ### Root API
 
 `Session::root_api()` clones the resolved `Config`, replaces
-`chef_server_url` with the root URL (only the trailing organization segment is
-removed; other prefixes stay), and builds an `ApiClient` with the same
-proxy/bastion/TLS settings. A malformed URL is a configuration error.
-`root_api` is cached like `api`.
+`chef_server_url` with `Config::chef_server_root()` (only the trailing
+organization segment is removed; other prefixes stay), and builds an
+`ApiClient` with the same proxy/bastion/TLS settings. A malformed URL is a
+configuration error. `root_api` is cached like `api`.
 
 `Session::org_api(org)` points at `root + /organizations/<org>` and is used
 when a command names an org explicitly (`org user`, admin-group checks across
@@ -131,7 +172,7 @@ Password: either `USER PASSWORD` or `USER --enable-external-auth`; set
 
 ### User keys
 
-Generalize `commands/key.rs` with an actor kind:
+Generalize `commands/key.rs` to take `microwave_client_admin::key::Actor`:
 `Actor::Client` (org base, `clients/NAME/keys`) and `Actor::User` (root base,
 `users/NAME/keys`). The key endpoints, key name/expiration and private-key
 output otherwise match the existing client key commands. `user key list/show/
@@ -216,17 +257,17 @@ Member/key selection:
 
 ## Testing
 
-- Unit tests:
-  - root URL derivation from org URLs (path prefix/port) and explicit
-    `chef_server_root`;
+- `microwave-client-config` unit tests: root URL derivation from org URLs
+  (path prefix/port) and explicit `chef_server_root`.
+- `microwave-client-admin` unit tests (no HTTP):
   - API v1→v0 fallback for user create/update;
   - user body construction and keygen/public-key flags;
   - key actor endpoint selection;
   - group actor merge and USAG filtering;
   - ACL ACE merging for `actors` vs `users`/`clients`, permission validation,
     member-type restrictions and protected members;
-  - bulk regex selection and confirmation.
-- CLI integration with wiremock:
+  - bulk regex selection.
+- `microwave-client` integration with wiremock:
   - user list (org) / show (root) / create (v1→v0) / edit / delete
     (`-d` skips admin checks) / password / reregister;
   - user key list/create/delete;
