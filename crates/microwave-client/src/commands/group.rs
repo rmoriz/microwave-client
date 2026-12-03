@@ -106,12 +106,12 @@ async fn show(session: &Session, args: NameArgs) -> Result<(), CliError> {
 
 async fn create(session: &Session, args: NameArgs) -> Result<(), CliError> {
     let name = valid_knife_name("group", &args.name)?;
-    println!("Creating '{name}' group");
     session
         .api()
         .await?
         .post_json("groups", &json!({"groupname": name}))
         .await?;
+    println!("Created group[{name}]");
     Ok(())
 }
 
@@ -126,8 +126,8 @@ async fn destroy(session: &Session, args: NameArgs) -> Result<(), CliError> {
         return Err(CliError::Exit(exit::ERROR, String::new()));
     }
 
-    println!("Destroying '{name}' group");
     session.api().await?.delete(&group_path(name)).await?;
+    println!("Deleted group[{name}]");
     Ok(())
 }
 
@@ -141,12 +141,15 @@ async fn add(session: &Session, args: MemberArgs) -> Result<(), CliError> {
     // Read the group immediately before writing so a concurrent change is not
     // silently overwritten with a stale actor list.
     let mut group = parse_group(&api.get_json(&group_path(group_name)).await?)?;
-    println!("Adding '{member_name}' to '{group_name}' group");
     let actors = group.actors.clone();
     add_member(&mut group, kind, member_name)?;
     if group.actors != actors {
         api.put_json(&group_path(group_name), &group_body(&group))
             .await?;
+        println!(
+            "Added {}[{member_name}] to group[{group_name}]",
+            kind.as_str()
+        );
     }
     Ok(())
 }
@@ -170,10 +173,13 @@ async fn remove(session: &Session, args: MemberArgs) -> Result<(), CliError> {
     let api = session.api().await?;
     ensure_member_exists(api, kind, member_name).await?;
     let mut group = parse_group(&api.get_json(&group_path(group_name)).await?)?;
-    println!("Removing '{member_name}' from '{group_name}' group");
     if remove_member(&mut group, kind, member_name) {
         api.put_json(&group_path(group_name), &group_body(&group))
             .await?;
+        println!(
+            "Removed {}[{member_name}] from group[{group_name}]",
+            kind.as_str()
+        );
     }
     Ok(())
 }

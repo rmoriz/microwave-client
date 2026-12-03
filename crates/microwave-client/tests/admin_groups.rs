@@ -117,7 +117,7 @@ async fn group_create_posts_the_groupname() {
         .args(["group", "create", "devs"])
         .assert()
         .code(0)
-        .stdout(predicate::str::contains("Creating 'devs' group"));
+        .stdout(predicate::str::contains("Created group[devs]"));
 
     let requests = server.received_requests().await.unwrap();
     assert_eq!(wire(&requests), ["POST /organizations/e2e/groups"]);
@@ -171,7 +171,7 @@ async fn group_destroy_deletes_the_group_after_confirmation() {
         .args(["-y", "group", "destroy", "devs"])
         .assert()
         .code(0)
-        .stdout(predicate::str::contains("Destroying 'devs' group"));
+        .stdout(predicate::str::contains("Deleted group[devs]"));
 
     let requests = server.received_requests().await.unwrap();
     assert_eq!(wire(&requests), ["DELETE /organizations/e2e/groups/devs"]);
@@ -212,7 +212,7 @@ async fn group_add_user_puts_the_merged_actor_lists() {
         .args(["group", "add", "user", "bob", "admins"])
         .assert()
         .code(0)
-        .stdout(predicate::str::contains("Adding 'bob' to 'admins' group"));
+        .stdout(predicate::str::contains("Added user[bob] to group[admins]"));
 
     let requests = server.received_requests().await.unwrap();
     assert_eq!(
@@ -319,7 +319,8 @@ async fn group_add_skips_the_put_when_the_member_is_present() {
     mwc(&server, &home, &key)
         .args(["group", "add", "user", "bob", "admins"])
         .assert()
-        .code(0);
+        .code(0)
+        .stdout("");
 
     let requests = server.received_requests().await.unwrap();
     assert_eq!(
@@ -327,6 +328,50 @@ async fn group_add_skips_the_put_when_the_member_is_present() {
         [
             "GET /organizations/e2e/users/bob",
             "GET /organizations/e2e/groups/admins"
+        ]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn group_add_failed_put_prints_no_success_line() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/organizations/e2e/users/bob"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"username": "bob"})))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/organizations/e2e/groups/admins"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "groupname": "admins",
+            "orgname": "e2e",
+            "actors": {"users": ["pivotal"], "clients": [], "groups": []}
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("PUT"))
+        .and(path("/organizations/e2e/groups/admins"))
+        .respond_with(ResponseTemplate::new(500).set_body_json(json!({"error": "boom"})))
+        .mount(&server)
+        .await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (home, key) = setup(dir.path());
+
+    mwc(&server, &home, &key)
+        .args(["group", "add", "user", "bob", "admins"])
+        .assert()
+        .code(1)
+        .stdout("")
+        .stderr(predicate::str::contains("HTTP 500"));
+
+    let requests = server.received_requests().await.unwrap();
+    assert_eq!(
+        wire(&requests),
+        [
+            "GET /organizations/e2e/users/bob",
+            "GET /organizations/e2e/groups/admins",
+            "PUT /organizations/e2e/groups/admins"
         ]
     );
 }
@@ -367,7 +412,7 @@ async fn group_remove_puts_the_group_without_the_member() {
         .assert()
         .code(0)
         .stdout(predicate::str::contains(
-            "Removing 'bob' from 'admins' group",
+            "Removed user[bob] from group[admins]",
         ));
 
     let requests = server.received_requests().await.unwrap();
