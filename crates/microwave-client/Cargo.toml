@@ -15,6 +15,7 @@ path = "src/main.rs"
 base64.workspace = true
 chrono.workspace = true
 clap.workspace = true
+microwave-client-admin = { path = "../microwave-client-admin" }
 microwave-client-api = { path = "../microwave-client-api" }
 microwave-client-auth = { path = "../microwave-client-auth" }
 microwave-client-bastion = { path = "../microwave-client-bastion" }

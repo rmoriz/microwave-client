@@ -1,0 +1,13 @@
+[package]
+name = "microwave-client-admin"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Users, groups and ACL administration logic for mwc"
+
+[dependencies]
+microwave-client-api = { path = "../microwave-client-api" }
+regex.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
