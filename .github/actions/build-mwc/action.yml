@@ -28,7 +28,10 @@ runs:
     - name: Describe the build
       id: describe
       shell: bash
-      run: echo "value=$(git describe --tags --always --dirty)" >> "$GITHUB_OUTPUT"
+      # Only `v*` tags describe the version. The rolling release tag moves on
+      # every build, so matching it would report `rolling-1-g…` instead of the
+      # commit id.
+      run: echo "value=$(git describe --tags --match 'v*' --always --dirty)" >> "$GITHUB_OUTPUT"
     - name: Build
       shell: bash
       env:
