@@ -107,6 +107,40 @@ impl Default for Config {
     }
 }
 
+impl Config {
+    /// The Chef Infra Server root URL, without an organization path.
+    ///
+    /// An explicit `chef_server_root` (from `knife[:chef_server_root]` or a
+    /// top-level assignment) wins over deriving the root from
+    /// `chef_server_url`. An empty string counts as not configured.
+    pub fn chef_server_root(&self) -> Result<String, ConfigError> {
+        for value in [
+            self.knife.get("chef_server_root"),
+            self.extra.get("chef_server_root"),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let root = value.as_str().ok_or_else(|| ConfigError::InvalidValue {
+                key: "chef_server_root".to_string(),
+                message: "expected a string".to_string(),
+            })?;
+            if !root.is_empty() {
+                return Ok(root.to_string());
+            }
+        }
+
+        let url = self.chef_server_url.as_deref().ok_or_else(|| {
+            ConfigError::Unsupported("chef_server_url is not configured".to_string())
+        })?;
+        let root = match url.rfind("/organizations/") {
+            Some(index) => &url[..index],
+            None => url,
+        };
+        Ok(root.strip_suffix('/').unwrap_or(root).to_string())
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
     #[error("could not read {path}: {source}")]
