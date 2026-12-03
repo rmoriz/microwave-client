@@ -1,6 +1,7 @@
 //! Signed HTTP client for the Chef Infra Server API.
 
 pub mod error;
+pub mod redact;
 pub mod url;
 
 use std::path::Path;
@@ -14,6 +15,7 @@ use tokio::io::AsyncWriteExt;
 pub use error::ApiError;
 use microwave_client_auth::{self as auth, CanonicalRequest};
 use microwave_client_config::{Config, SslVerifyMode};
+pub use redact::redact_secrets;
 
 /// The upstream knife release whose behaviour mwc follows.
 pub const KNIFE_COMPAT_VERSION: &str = "19.0.153";
@@ -157,8 +159,7 @@ impl ApiClient {
             eprintln!("  x-ops-server-api-version: {}", self.api_version);
         }
         if self.verbosity >= 3 && !body_bytes.is_empty() {
-            let snippet = String::from_utf8_lossy(body_bytes);
-            eprintln!("  body: {}", snippet.chars().take(200).collect::<String>());
+            eprintln!("  body: {}", body_for_log(body_bytes));
         }
 
         let mut request = self
@@ -324,6 +325,21 @@ fn parse_json(path: &str, bytes: &[u8]) -> Result<Value, ApiError> {
     serde_json::from_slice(bytes).map_err(|error| ApiError::invalid_json(path, &error, bytes))
 }
 
+/// The body fragment shown at verbosity 3, with secrets redacted.
+///
+/// JSON bodies are parsed and passed through [`redact_secrets`]; anything else
+/// is logged as-is.
+fn body_for_log(bytes: &[u8]) -> String {
+    let text = match serde_json::from_slice::<Value>(bytes) {
+        Ok(mut value) => {
+            redact_secrets(&mut value);
+            serde_json::to_string(&value).unwrap_or_default()
+        }
+        Err(_) => String::from_utf8_lossy(bytes).into_owned(),
+    };
+    text.chars().take(200).collect()
+}
+
 fn add_trusted_certs(
     mut builder: reqwest::ClientBuilder,
     directory: &Path,
@@ -365,4 +381,26 @@ fn add_trusted_certs(
         builder = builder.add_root_certificate(certificate);
     }
     Ok(builder)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::body_for_log;
+
+    #[test]
+    fn logged_json_bodies_have_secrets_redacted() {
+        let body = br#"{"username":"bob","password":"s3cret","chef_key":{"name":"default","private_key":"-----BEGIN RSA PRIVATE KEY-----"}}"#;
+
+        let logged = body_for_log(body);
+
+        assert!(logged.contains("bob"), "{logged}");
+        assert!(!logged.contains("s3cret"), "{logged}");
+        assert!(!logged.contains("private_key"), "{logged}");
+        assert!(!logged.contains("BEGIN RSA PRIVATE KEY"), "{logged}");
+    }
+
+    #[test]
+    fn non_json_bodies_are_logged_unchanged() {
+        assert_eq!(body_for_log(b"package \"nginx\"\n"), "package \"nginx\"\n");
+    }
 }

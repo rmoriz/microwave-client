@@ -7,7 +7,7 @@
 use std::path::PathBuf;
 
 use clap::{Args, Subcommand};
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 use crate::commands::key;
 use crate::commands::{list_map, print_value, CliError, Session};
@@ -16,23 +16,7 @@ use microwave_client_admin::user::{
     create_body, user_organizations_path, user_path, version_rejected, NewUser,
 };
 use microwave_client_admin::valid_name;
-use microwave_client_api::ApiError;
-
-/// The fields that `user edit` may send in a `PUT`.
-///
-/// The body is built from this whitelist instead of the whole edited JSON, and
-/// `create_key` in particular must never be sent: the server could read it as
-/// "generate another key pair".
-const UPDATE_FIELDS: &[&str] = &[
-    "username",
-    "display_name",
-    "first_name",
-    "last_name",
-    "email",
-    "password",
-    "public_key",
-    "recovery_authentication_enabled",
-];
+use microwave_client_api::{redact_secrets, ApiError};
 
 #[derive(Debug, Args)]
 pub struct ListArgs {
@@ -182,7 +166,9 @@ async fn create(session: &Session, args: CreateArgs) -> Result<(), CliError> {
         }
     }
     if session.ui.print_after {
-        print_value(session, &created)?;
+        let mut shown = created.clone();
+        redact_secrets(&mut shown);
+        print_value(session, &shown)?;
     }
     Ok(())
 }
@@ -216,29 +202,21 @@ async fn edit(session: &Session, args: EditArgs) -> Result<(), CliError> {
     )?;
 
     if outcome.changed {
-        let body = update_body(&outcome.value)?;
-        api.put_json(&path, &body).await?;
+        // Knife's `user edit` PUTs the whole edited object back, including
+        // fields this client does not know about. It uses the configured API
+        // version (plain root REST), not `Chef::UserV1`: only `user create`
+        // starts at version 1 and retries version 0.
+        api.put_json(&path, &outcome.value).await?;
         println!("Saved {name}.");
     } else {
         println!("User unchanged, not saving.");
     }
     if session.ui.print_after {
-        print_value(session, &outcome.value)?;
+        let mut shown = outcome.value.clone();
+        redact_secrets(&mut shown);
+        print_value(session, &shown)?;
     }
     Ok(())
-}
-
-fn update_body(edited: &Value) -> Result<Value, CliError> {
-    let object = edited
-        .as_object()
-        .ok_or_else(|| CliError::Message("the edited user must be a JSON object".to_string()))?;
-    let mut body = Map::new();
-    for field in UPDATE_FIELDS {
-        if let Some(value) = object.get(*field) {
-            body.insert((*field).to_string(), value.clone());
-        }
-    }
-    Ok(Value::Object(body))
 }
 
 fn organization_names(value: &Value) -> Vec<Value> {
@@ -268,38 +246,4 @@ fn valid_user_name(name: &str) -> Result<&str, CliError> {
         )));
     }
     Ok(name)
-}
-
-#[cfg(test)]
-mod tests {
-    use serde_json::json;
-
-    use super::update_body;
-
-    #[test]
-    fn the_update_body_drops_create_key_and_server_metadata() {
-        let body = update_body(&json!({
-            "username": "bob",
-            "display_name": "Robert",
-            "email": "bob@example.com",
-            "create_key": true,
-            "uri": "http://chef/users/bob",
-            "private_key": "secret"
-        }))
-        .unwrap();
-
-        assert_eq!(
-            body,
-            json!({
-                "username": "bob",
-                "display_name": "Robert",
-                "email": "bob@example.com"
-            })
-        );
-    }
-
-    #[test]
-    fn the_update_body_rejects_a_non_object() {
-        assert!(update_body(&json!([])).is_err());
-    }
 }
