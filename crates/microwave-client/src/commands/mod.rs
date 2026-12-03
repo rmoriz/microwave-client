@@ -1,5 +1,6 @@
 //! Command dispatch and shared command state.
 
+pub mod acl;
 pub mod bastion;
 pub mod bootstrap;
 pub mod client;

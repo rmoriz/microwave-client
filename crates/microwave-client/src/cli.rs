@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use clap::{ArgAction, Args, CommandFactory, Parser, Subcommand, ValueEnum};
 
+use crate::commands::acl::AclCommand;
 use crate::commands::bastion::BastionCommand;
 use crate::commands::bootstrap::BootstrapArgs;
 use crate::commands::client::ClientCommand;
@@ -201,6 +202,11 @@ pub enum Commands {
         #[command(subcommand)]
         command: GroupCommand,
     },
+    /// Manage object ACLs.
+    Acl {
+        #[command(subcommand)]
+        command: AclCommand,
+    },
     /// Manage data bags.
     Data(DataArgs),
     /// List recipes known to the server.
@@ -331,6 +337,7 @@ pub fn run() -> i32 {
             Commands::User { command } => commands::user::run(&session, command).await,
             Commands::Org { command } => commands::org::run(&session, command).await,
             Commands::Group { command } => commands::group::run(&session, command).await,
+            Commands::Acl { command } => commands::acl::run(&session, command).await,
             Commands::Data(args) => commands::data_bag::run(&session, args.command).await,
             Commands::Recipe { command } => commands::recipe::run(&session, command).await,
             Commands::Tag { command } => commands::tag::run(&session, command).await,
