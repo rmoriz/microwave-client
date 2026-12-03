@@ -24,7 +24,7 @@ aes = "0.8"
 aes-gcm = "0.10"
 assert_cmd = "2"
 base64 = "0.22"
-cbc = { version = "0.1", features = ["alloc"] }
+cbc = { version = "0.2", features = ["alloc"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 clap = { version = "4", features = ["derive"] }
 clap_complete = "4"
