@@ -247,9 +247,9 @@ commands split between the server root and the configured organization:
   `user show|create|edit|delete|password|reregister` and `user key`.
 - **Configured organization** (`/organizations/ORG`): `user list`,
   `user dissociate`, `user invite`, `group`, and `acl`.
-- `org user add|remove` starts at the root with an association request, then
-  accepts or removes the membership in the organization named on the command
-  line.
+- `org user add` posts a server-root association request and accepts it;
+  `org user remove` removes the membership (and the admin-group entries) in
+  the organization named on the command line.
 
 The root URL is `chef_server_url` with the trailing `/organizations/ORG`
 removed; any other path prefix is kept, so
