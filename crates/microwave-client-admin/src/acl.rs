@@ -120,6 +120,13 @@ impl FromStr for Permission {
     }
 }
 
+/// Whether an ACL mutation adds or removes a member.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AclChange {
+    Add,
+    Remove,
+}
+
 /// One access control entry. The granular lists win over the legacy combined
 /// `actors` list; empty lists are omitted when the entry is written back.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -240,13 +247,16 @@ pub fn remove_member(ace: &mut Ace, kind: MemberType, name: &str) -> bool {
 }
 
 /// The granular list for a member type, falling back to `actors` for servers
-/// that only return the legacy combined list.
+/// that only return the legacy combined list. The fallback is type-agnostic:
+/// writing a granular key into an `actors`-only ACE would make the server drop
+/// the legacy members on the next read.
 fn member_list(ace: &mut Ace, kind: MemberType) -> &mut Vec<String> {
+    if uses_actors(ace) {
+        return &mut ace.actors;
+    }
     match kind {
-        MemberType::Group => &mut ace.groups,
-        MemberType::Client if uses_actors(ace) => &mut ace.actors,
         MemberType::Client => &mut ace.clients,
-        MemberType::User if uses_actors(ace) => &mut ace.actors,
+        MemberType::Group => &mut ace.groups,
         MemberType::User => &mut ace.users,
     }
 }
@@ -268,17 +278,19 @@ pub fn permission_body(permission: Permission, ace: &Ace) -> Value {
     Value::Object(body)
 }
 
-/// Refuse the changes that could lock operators out of the server.
+/// Refuse the removals that could lock operators out of the server.
 ///
-/// The `grant` permission can hand out further permissions, so losing it for
-/// `pivotal` or for the `admins` group is irreversible.
+/// The `grant` permission can hand out further permissions, so removing it
+/// from `pivotal` or from the `admins` group is irreversible. Adding those
+/// members is harmless and stays allowed.
 pub fn ensure_mutable(
     _object: ObjectType,
     kind: MemberType,
     name: &str,
     permission: Permission,
+    change: AclChange,
 ) -> Result<(), AdminError> {
-    if permission != Permission::Grant {
+    if change == AclChange::Add || permission != Permission::Grant {
         return Ok(());
     }
     match kind {
@@ -326,7 +338,7 @@ mod tests {
 
     use super::{
         acl_path, add_member, ensure_mutable, parse_acl, permission_body, permission_path,
-        remove_member, select_names, Ace, ObjectType, Permission,
+        remove_member, select_names, Ace, AclChange, ObjectType, Permission,
     };
     use crate::{AdminError, MemberType};
 
@@ -459,6 +471,32 @@ mod tests {
     }
 
     #[test]
+    fn a_group_added_to_an_old_style_ace_stays_in_actors() {
+        let mut ace = Ace {
+            actors: vec!["pivotal".to_string()],
+            ..Ace::default()
+        };
+
+        add_member(&mut ace, MemberType::Group, "admins").expect("a group");
+
+        assert_eq!(ace.actors, ["pivotal", "admins"]);
+        assert!(ace.groups.is_empty(), "no mixed granular write-back");
+    }
+
+    #[test]
+    fn a_group_removed_from_an_old_style_ace_reports_the_change() {
+        let mut ace = Ace {
+            actors: vec!["pivotal".to_string(), "admins".to_string()],
+            ..Ace::default()
+        };
+
+        assert!(remove_member(&mut ace, MemberType::Group, "admins"));
+        assert_eq!(ace.actors, ["pivotal"]);
+        assert!(ace.groups.is_empty(), "no mixed granular write-back");
+        assert!(!remove_member(&mut ace, MemberType::Group, "missing"));
+    }
+
+    #[test]
     fn removing_a_missing_member_is_a_no_op() {
         let mut ace = Ace {
             clients: vec!["web1".to_string()],
@@ -490,10 +528,23 @@ mod tests {
             MemberType::Client,
             "pivotal",
             Permission::Grant,
+            AclChange::Remove,
         )
         .expect_err("pivotal keeps grant");
 
         assert!(matches!(error, AdminError::Protected(ref name) if name == "pivotal"));
+    }
+
+    #[test]
+    fn pivotal_may_be_added_to_grant() {
+        ensure_mutable(
+            ObjectType::Nodes,
+            MemberType::Client,
+            "pivotal",
+            Permission::Grant,
+            AclChange::Add,
+        )
+        .expect("adding pivotal is harmless");
     }
 
     #[test]
@@ -503,6 +554,7 @@ mod tests {
             MemberType::Client,
             "pivotal",
             Permission::Read,
+            AclChange::Remove,
         )
         .expect("only grant is protected");
     }
@@ -514,16 +566,33 @@ mod tests {
             MemberType::Group,
             "admins",
             Permission::Grant,
+            AclChange::Remove,
         )
         .expect_err("admins keeps grant");
 
         assert!(matches!(error, AdminError::Protected(ref name) if name == "admins"));
+    }
 
+    #[test]
+    fn the_admins_group_may_be_added_to_grant() {
+        ensure_mutable(
+            ObjectType::Nodes,
+            MemberType::Group,
+            "admins",
+            Permission::Grant,
+            AclChange::Add,
+        )
+        .expect("adding admins is harmless");
+    }
+
+    #[test]
+    fn the_admins_group_may_change_read() {
         ensure_mutable(
             ObjectType::Nodes,
             MemberType::Group,
             "admins",
             Permission::Read,
+            AclChange::Remove,
         )
         .expect("only grant is protected");
     }
@@ -535,6 +604,7 @@ mod tests {
             MemberType::Client,
             "web1",
             Permission::Grant,
+            AclChange::Remove,
         )
         .expect("an ordinary client");
     }

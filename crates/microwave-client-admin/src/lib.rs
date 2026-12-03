@@ -11,7 +11,7 @@ pub mod org;
 
 pub use acl::{
     acl_path, add_member, ensure_mutable, parse_acl, permission_body, permission_path,
-    remove_member, select_names, Ace, ObjectType, Permission,
+    remove_member, select_names, Ace, AclChange, ObjectType, Permission,
 };
 pub use error::AdminError;
 pub use key::Actor;
