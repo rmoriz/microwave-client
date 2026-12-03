@@ -5,11 +5,12 @@ use std::fmt;
 use microwave_client_api::url::object_path;
 use serde_json::{Map, Value};
 
-/// The fields of `POST /users` and `PUT /users/<name>`.
+/// The fields of `POST /users`.
 ///
-/// The struct borrows the password instead of owning it, and its [`fmt::Debug`]
-/// implementation prints a placeholder so a stray `{:?}` cannot leak the
-/// secret.
+/// Updates build their own body: a `PUT` must not carry `create_key`, which
+/// would generate another key. The struct borrows the password instead of
+/// owning it, and its [`fmt::Debug`] implementation prints a placeholder so a
+/// stray `{:?}` cannot leak the secret.
 #[derive(Clone, Copy)]
 pub struct NewUser<'a> {
     pub username: &'a str,
@@ -38,10 +39,12 @@ impl fmt::Debug for NewUser<'_> {
     }
 }
 
-/// The `POST /users` / `PUT /users/<name>` body.
+/// The `POST /users` body.
 ///
 /// Optional fields that are absent or empty are omitted; `create_key` is
-/// always present so the server does not have to guess.
+/// always present so the server does not have to guess. Do not reuse this for
+/// `PUT /users/<name>`: an update must build its own body without
+/// `create_key`.
 pub fn create_body(user: &NewUser<'_>) -> Value {
     let mut body = Map::new();
     body.insert(
@@ -66,8 +69,10 @@ fn insert_optional(body: &mut Map<String, Value>, key: &str, value: Option<&str>
 
 /// The `PUT /users/<name>` body for `user password`.
 ///
-/// `recovery_authentication_enabled` mirrors the `--enable-external-auth`
-/// flag; an empty password is treated as absent.
+/// The caller decides the flag: `--enable-external-auth` maps to
+/// `recovery_authentication_enabled: false` (external auth disables local
+/// recovery auth), while a plain `user password` maps to `true`. This layer
+/// applies no policy; an empty password is treated as absent.
 pub fn password_body(password: Option<&str>, recovery_authentication_enabled: bool) -> Value {
     let mut body = Map::new();
     insert_optional(&mut body, "password", password);
