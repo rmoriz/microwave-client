@@ -8,7 +8,6 @@ use base64::Engine;
 use cbc::cipher::block_padding::Pkcs7;
 use cbc::cipher::{BlockModeDecrypt, BlockModeEncrypt, KeyIvInit};
 use hmac::{Hmac, Mac};
-use rand::RngCore;
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
@@ -80,7 +79,7 @@ pub fn encrypt_value(
         EncryptVersion::V3 => 12,
     };
     let mut iv = vec![0u8; length];
-    rand::rngs::OsRng.fill_bytes(&mut iv);
+    rand::fill(iv.as_mut_slice());
     encrypt_value_with_iv(value, secret, version, &iv)
 }
 
