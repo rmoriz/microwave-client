@@ -1,3 +1,7 @@
+#![expect(
+    clippy::unwrap_used,
+    reason = "integration test code: a panic is the assertion"
+)]
 use std::path::PathBuf;
 
 use microwave_client_data_bag::{
@@ -129,7 +133,7 @@ fn detection_requires_the_exact_chef_key_sets() {
 
     let mut item = Map::new();
     item.insert("id".into(), json!("x"));
-    item.insert("value".into(), v3.clone());
+    item.insert("value".into(), v3);
     assert_eq!(item_state(&item), ItemState::Encrypted);
     item.insert("plain".into(), json!("x"));
     assert_eq!(item_state(&item), ItemState::Mixed);

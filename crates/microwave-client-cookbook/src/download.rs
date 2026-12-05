@@ -107,6 +107,10 @@ pub async fn run(
     Ok(directory)
 }
 
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "latest selects the one-version fast path; the only caller passes the CLI flag"
+)]
 async fn choose_version(
     api: &ApiClient,
     name: &str,

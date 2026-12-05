@@ -1,3 +1,7 @@
+#![expect(
+    clippy::unwrap_used,
+    reason = "integration test code: a panic is the assertion"
+)]
 use std::path::PathBuf;
 
 use microwave_client_data_bag::{decrypt_item, item_state, ItemState, Secret};

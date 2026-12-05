@@ -1,5 +1,6 @@
 //! `mwc cookbook …`
 
+use std::fmt::Write as _;
 use std::path::PathBuf;
 
 use clap::{Args, Subcommand};
@@ -10,6 +11,10 @@ use crate::render;
 use microwave_client_cookbook::download::{self, DownloadOptions};
 use microwave_client_cookbook::upload::{self, UploadOptions};
 
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "one field per cookbook upload flag; clap needs a field per flag"
+)]
 #[derive(Debug, Args)]
 pub struct UploadArgs {
     /// Cookbook names to upload.
@@ -142,6 +147,10 @@ async fn list(session: &Session, args: ListArgs) -> Result<(), CliError> {
     Ok(())
 }
 
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "with_uri selects the knife listing shape; a two-variant enum would only rename it"
+)]
 fn cookbook_listing(raw: &Value, with_uri: bool) -> (Value, String) {
     let entries = raw.as_object().cloned().unwrap_or_default();
     let mut value = Map::new();
@@ -158,7 +167,7 @@ fn cookbook_listing(raw: &Value, with_uri: bool) -> (Value, String) {
                 let version_name = version.get("version").and_then(Value::as_str).unwrap_or("");
                 let url = version.get("url").and_then(Value::as_str).unwrap_or("");
                 by_version.insert(version_name.to_string(), json!(url));
-                summary.push_str(&format!("{name}: {version_name} {url}\n"));
+                let _ = writeln!(summary, "{name}: {version_name} {url}");
             }
             value.insert(name, Value::Object(by_version));
         } else {
@@ -171,7 +180,7 @@ fn cookbook_listing(raw: &Value, with_uri: bool) -> (Value, String) {
                 .filter_map(Value::as_str)
                 .collect::<Vec<_>>()
                 .join(" ");
-            summary.push_str(&format!("{name}: {text}\n"));
+            let _ = writeln!(summary, "{name}: {text}");
             value.insert(name, Value::Array(names));
         }
     }
@@ -235,16 +244,15 @@ async fn delete(session: &Session, args: DeleteArgs) -> Result<(), CliError> {
     if args.purge {
         eprintln!("WARN: --purge is accepted for compatibility and has no effect");
     }
-    let versions = match &args.version {
-        Some(version) => vec![version.clone()],
-        None => {
-            let raw = session
-                .api()
-                .await?
-                .get_json(&format!("cookbooks/{}", args.name))
-                .await?;
-            download::versions_of(&raw, &args.name)
-        }
+    let versions = if let Some(version) = &args.version {
+        vec![version.clone()]
+    } else {
+        let raw = session
+            .api()
+            .await?
+            .get_json(&format!("cookbooks/{}", args.name))
+            .await?;
+        download::versions_of(&raw, &args.name)
     };
     if versions.is_empty() {
         return Err(CliError::Message(format!(

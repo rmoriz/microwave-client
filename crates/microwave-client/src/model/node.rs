@@ -2,6 +2,7 @@ use serde_json::Value;
 
 use super::{string, strings};
 
+#[derive(Debug)]
 pub struct Node {
     pub raw: Value,
 }

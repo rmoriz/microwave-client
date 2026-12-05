@@ -1,3 +1,7 @@
+#![expect(
+    clippy::unwrap_used,
+    reason = "integration test code: a panic is the assertion"
+)]
 use base64::Engine;
 use microwave_client_auth::{
     canonical_path, canonical_string, fingerprint, load_private_key, public_pem, sign_request,

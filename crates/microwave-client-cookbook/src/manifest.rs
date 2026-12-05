@@ -109,7 +109,13 @@ fn checksum(path: &Path) -> Result<String, CookbookError> {
 
 /// The lowercase MD5 hex Chef uses for manifest checksums.
 fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    use std::fmt::Write as _;
+
+    let mut output = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        let _ = write!(output, "{byte:02x}");
+    }
+    output
 }
 
 fn record_name(relative: &str) -> (String, String) {

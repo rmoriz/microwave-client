@@ -1,5 +1,7 @@
 //! `mwc config …`
 
+use std::fmt::Write as _;
+
 use clap::{Args, Subcommand};
 use serde_json::{Map, Value};
 
@@ -55,11 +57,14 @@ pub enum ConfigCommand {
     GetProfile(ShowArgs),
 }
 
+#[expect(
+    clippy::unused_async,
+    reason = "every command handler shares the same async dispatch signature"
+)]
 pub async fn run(session: &Session, command: ConfigCommand) -> Result<(), CliError> {
     match command {
-        ConfigCommand::Show(args) => show(session, args),
-        ConfigCommand::Get(args) => show(session, args),
-        ConfigCommand::List(args) => list(args),
+        ConfigCommand::Show(args) | ConfigCommand::Get(args) => show(session, &args),
+        ConfigCommand::List(args) => list(&args),
         ConfigCommand::Use(args) => use_profile(args),
         ConfigCommand::UseProfile(args) => {
             eprintln!("WARN: use-profile is deprecated in favor of config use");
@@ -67,11 +72,11 @@ pub async fn run(session: &Session, command: ConfigCommand) -> Result<(), CliErr
         }
         ConfigCommand::ListProfiles(args) => {
             eprintln!("WARN: list-profiles is deprecated in favor of config list");
-            list(args)
+            list(&args)
         }
         ConfigCommand::GetProfile(args) => {
             eprintln!("WARN: get-profile is deprecated in favor of config get");
-            show(session, args)
+            show(session, &args)
         }
     }
 }
@@ -158,7 +163,7 @@ fn effective_config(session: &Session) -> Value {
     Value::Object(map)
 }
 
-fn show(session: &Session, args: ShowArgs) -> Result<(), CliError> {
+fn show(session: &Session, args: &ShowArgs) -> Result<(), CliError> {
     let config = effective_config(session);
     let selected = if args.options.is_empty() {
         config
@@ -212,7 +217,7 @@ fn plain(value: &Value) -> String {
     }
 }
 
-fn list(args: ListArgs) -> Result<(), CliError> {
+fn list(args: &ListArgs) -> Result<(), CliError> {
     let locations = microwave_client_config::Locations::from_env();
     let path = locations
         .credentials_file
@@ -244,7 +249,7 @@ fn list(args: ListArgs) -> Result<(), CliError> {
             .and_then(|value| value.as_str())
             .unwrap_or("");
         let marker = if profile == &active { "*" } else { " " };
-        lines.push_str(&format!("{marker}{profile} {client} {key} {server}\n"));
+        let _ = writeln!(lines, "{marker}{profile} {client} {key} {server}");
     }
     print!("{lines}");
     Ok(())

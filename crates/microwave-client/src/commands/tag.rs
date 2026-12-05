@@ -53,6 +53,10 @@ async fn list(session: &Session, node: &str) -> Result<(), CliError> {
     crate::commands::emit(session, &value, text)
 }
 
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "add selects add versus remove; a two-variant enum would only rename the flag"
+)]
 async fn mutate(
     session: &Session,
     node: &str,

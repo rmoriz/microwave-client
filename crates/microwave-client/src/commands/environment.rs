@@ -1,5 +1,6 @@
 //! `mwc environment …`
 
+use std::fmt::Write as _;
 use std::path::PathBuf;
 
 use clap::{Args, Subcommand};
@@ -115,7 +116,7 @@ async fn show(session: &Session, args: ShowArgs) -> Result<(), CliError> {
         environment.description()
     );
     for (name, constraint) in environment.cookbook_versions() {
-        summary.push_str(&format!("  {name}: {constraint}\n"));
+        let _ = writeln!(summary, "  {name}: {constraint}");
     }
     emit(session, &raw, summary)
 }

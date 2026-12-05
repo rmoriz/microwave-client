@@ -1,3 +1,7 @@
+#![expect(
+    clippy::unwrap_used,
+    reason = "integration test code: a panic is the assertion"
+)]
 use std::path::Path;
 
 use assert_cmd::Command;
@@ -108,8 +112,8 @@ async fn search_filter_result_uses_partial_search() {
 #[tokio::test(flavor = "multi_thread")]
 async fn status_computes_elapsed_and_hides_old_nodes() {
     let server = MockServer::start().await;
-    let fresh = Utc::now().timestamp() as f64 - 5.0;
-    let stale = Utc::now().timestamp() as f64 - 120.0;
+    let fresh = Utc::now().timestamp() - 5;
+    let stale = Utc::now().timestamp() - 120;
     Mock::given(method("GET"))
         .and(path("/organizations/e2e/search/node"))
         .and(query_param("q", "*:*"))
@@ -149,8 +153,8 @@ async fn status_computes_elapsed_and_hides_old_nodes() {
 #[tokio::test(flavor = "multi_thread")]
 async fn status_sort_reverse_puts_the_oldest_first() {
     let server = MockServer::start().await;
-    let fresh = Utc::now().timestamp() as f64 - 5.0;
-    let older = Utc::now().timestamp() as f64 - 50.0;
+    let fresh = Utc::now().timestamp() - 5;
+    let older = Utc::now().timestamp() - 50;
     Mock::given(method("GET"))
         .and(path("/organizations/e2e/search/node"))
         .and(query_param("q", "*:*"))
@@ -182,7 +186,7 @@ async fn status_sort_reverse_puts_the_oldest_first() {
 #[tokio::test(flavor = "multi_thread")]
 async fn status_supports_json_and_the_environment_filter() {
     let server = MockServer::start().await;
-    let now = Utc::now().timestamp() as f64 - 5.0;
+    let now = Utc::now().timestamp() - 5;
     Mock::given(method("GET"))
         .and(path("/organizations/e2e/search/node"))
         .and(query_param("q", "*:* AND chef_environment:prod"))

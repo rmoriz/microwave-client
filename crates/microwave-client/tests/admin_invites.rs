@@ -1,3 +1,7 @@
+#![expect(
+    clippy::unwrap_used,
+    reason = "integration test code: a panic is the assertion"
+)]
 //! `mwc user invite list|add|rescind` against the organization association
 //! requests.
 

@@ -52,7 +52,6 @@ fn strip_ruby(bytes: &[u8]) -> &[u8] {
     let end = bytes
         .iter()
         .rposition(|byte| !strip_byte(*byte))
-        .map(|index| index + 1)
-        .unwrap_or(start);
+        .map_or(start, |index| index + 1);
     &bytes[start..end]
 }

@@ -247,9 +247,9 @@ mod tests {
             .expect("a group");
 
         assert_eq!(parsed.orgname, None);
-        assert!(parsed.actors.users.is_empty());
-        assert!(parsed.actors.clients.is_empty());
-        assert!(parsed.actors.groups.is_empty());
+        assert_eq!(parsed.actors.users, Vec::<String>::new());
+        assert_eq!(parsed.actors.clients, Vec::<String>::new());
+        assert_eq!(parsed.actors.groups, Vec::<String>::new());
     }
 
     #[test]
@@ -348,7 +348,7 @@ mod tests {
         let mut group = admins();
 
         assert!(remove_member(&mut group, MemberType::User, "pivotal"));
-        assert!(group.actors.users.is_empty());
+        assert_eq!(group.actors.users, Vec::<String>::new());
         assert!(!remove_member(&mut group, MemberType::User, "pivotal"));
     }
 

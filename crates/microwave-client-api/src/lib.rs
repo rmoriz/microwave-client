@@ -31,6 +31,21 @@ pub struct ApiClient {
     bastion: bool,
 }
 
+impl std::fmt::Debug for ApiClient {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Never print the signing key: a Debug dump must not leak a client key.
+        formatter
+            .debug_struct("ApiClient")
+            .field("base", &self.base)
+            .field("client_name", &self.client_name)
+            .field("api_version", &self.api_version)
+            .field("user_agent", &self.user_agent)
+            .field("verbosity", &self.verbosity)
+            .field("bastion", &self.bastion)
+            .finish_non_exhaustive()
+    }
+}
+
 impl ApiClient {
     pub fn new(config: &Config, verbosity: u8, proxy: Option<String>) -> Result<Self, ApiError> {
         // reqwest is built with `rustls-no-provider`; install the ring provider.
@@ -151,7 +166,7 @@ impl ApiClient {
         .map_err(|error| ApiError::Config(format!("could not sign request: {error}")))?;
 
         if self.verbosity >= 1 {
-            eprintln!("{} {}", method, url);
+            eprintln!("{method} {url}");
         }
         if self.verbosity >= 2 {
             eprintln!("  x-ops-sign: {}", headers.sign);

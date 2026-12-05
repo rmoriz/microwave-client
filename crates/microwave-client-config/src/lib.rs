@@ -31,9 +31,7 @@ pub struct Locations {
 impl Locations {
     /// Build locations from the current process environment.
     pub fn from_env() -> Self {
-        let home = std::env::var_os("HOME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("."));
+        let home = std::env::var_os("HOME").map_or_else(|| PathBuf::from("."), PathBuf::from);
         let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         let knife_home = std::env::var_os("KNIFE_HOME").map(PathBuf::from);
         let credentials_file = std::env::var_os("CHEF_CREDENTIALS_FILE").map(PathBuf::from);

@@ -284,7 +284,12 @@ pub fn permission_body(permission: Permission, ace: &Ace) -> Value {
         "actors".to_string(),
         serde_json::to_value(&ace.actors).expect("an ACE only holds strings"),
     );
-    if !ace.legacy {
+    if ace.legacy {
+        entry.insert(
+            "groups".to_string(),
+            serde_json::to_value(&ace.groups).expect("an ACE only holds strings"),
+        );
+    } else {
         for (key, list) in [
             ("users", &ace.users),
             ("clients", &ace.clients),
@@ -295,11 +300,6 @@ pub fn permission_body(permission: Permission, ace: &Ace) -> Value {
                 serde_json::to_value(list).expect("an ACE only holds strings"),
             );
         }
-    } else {
-        entry.insert(
-            "groups".to_string(),
-            serde_json::to_value(&ace.groups).expect("an ACE only holds strings"),
-        );
     }
 
     let mut body = Map::new();
@@ -401,9 +401,9 @@ mod tests {
 
         assert!(read.legacy);
         assert_eq!(read.actors, ["pivotal", "web1"]);
-        assert!(read.users.is_empty());
-        assert!(read.clients.is_empty());
-        assert!(read.groups.is_empty());
+        assert_eq!(read.users, Vec::<String>::new());
+        assert_eq!(read.clients, Vec::<String>::new());
+        assert_eq!(read.groups, Vec::<String>::new());
     }
 
     #[test]
@@ -413,8 +413,8 @@ mod tests {
         let parsed = parse_acl(&acl).expect("a granular ACL");
         let update = parsed.get(&Permission::Update).expect("the update ACE");
 
-        assert!(update.actors.is_empty());
-        assert!(update.users.is_empty());
+        assert_eq!(update.actors, Vec::<String>::new());
+        assert_eq!(update.users, Vec::<String>::new());
         assert!(!update.legacy);
     }
 
@@ -453,8 +453,8 @@ mod tests {
         add_member(&mut ace, MemberType::Client, "web1").expect("a duplicate client");
 
         assert_eq!(ace.clients, ["web1"]);
-        assert!(ace.users.is_empty());
-        assert!(ace.groups.is_empty());
+        assert_eq!(ace.users, Vec::<String>::new());
+        assert_eq!(ace.groups, Vec::<String>::new());
     }
 
     #[test]
@@ -464,9 +464,9 @@ mod tests {
         add_member(&mut ace, MemberType::Group, "admins").expect("a group");
 
         assert_eq!(ace.groups, ["admins"]);
-        assert!(ace.users.is_empty());
-        assert!(ace.clients.is_empty());
-        assert!(ace.actors.is_empty());
+        assert_eq!(ace.users, Vec::<String>::new());
+        assert_eq!(ace.clients, Vec::<String>::new());
+        assert_eq!(ace.actors, Vec::<String>::new());
     }
 
     #[test]
@@ -477,7 +477,7 @@ mod tests {
             .expect_err("ACL add only accepts clients and groups");
 
         assert!(matches!(error, AdminError::InvalidValue { .. }));
-        assert!(ace.users.is_empty());
+        assert_eq!(ace.users, Vec::<String>::new());
     }
 
     #[test]
@@ -501,7 +501,7 @@ mod tests {
         add_member(&mut ace, MemberType::Client, "web1").expect("a client");
 
         assert_eq!(ace.actors, ["pivotal", "web1"]);
-        assert!(ace.clients.is_empty());
+        assert_eq!(ace.clients, Vec::<String>::new());
     }
 
     #[test]
@@ -552,7 +552,7 @@ mod tests {
         };
 
         assert!(remove_member(&mut ace, MemberType::User, "alice"));
-        assert!(ace.users.is_empty());
+        assert_eq!(ace.users, Vec::<String>::new());
         assert_eq!(ace.clients, ["web1"]);
         assert!(!remove_member(&mut ace, MemberType::User, "alice"));
     }
@@ -663,9 +663,10 @@ mod tests {
             select_names(&names, "web.*").expect("a valid pattern"),
             ["web1", "web2"]
         );
-        assert!(select_names(&names, "cache-.*")
-            .expect("a valid pattern")
-            .is_empty());
+        assert_eq!(
+            select_names(&names, "cache-.*").expect("a valid pattern"),
+            Vec::<String>::new()
+        );
     }
 
     #[test]

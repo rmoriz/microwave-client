@@ -246,9 +246,9 @@ fn toml_to_json(value: &toml::Value) -> Value {
     match value {
         toml::Value::String(value) => Value::String(value.clone()),
         toml::Value::Integer(value) => Value::Number((*value).into()),
-        toml::Value::Float(value) => serde_json::Number::from_f64(*value)
-            .map(Value::Number)
-            .unwrap_or(Value::Null),
+        toml::Value::Float(value) => {
+            serde_json::Number::from_f64(*value).map_or(Value::Null, Value::Number)
+        }
         toml::Value::Boolean(value) => Value::Bool(*value),
         toml::Value::Datetime(value) => Value::String(value.to_string()),
         toml::Value::Array(values) => Value::Array(values.iter().map(toml_to_json).collect()),

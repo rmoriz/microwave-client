@@ -27,6 +27,9 @@ pub mod status;
 pub mod tag;
 pub mod user;
 
+use std::fmt::Write as _;
+use std::io::Write;
+
 use serde_json::Value;
 use tokio::sync::OnceCell;
 
@@ -35,6 +38,11 @@ use crate::render::{self, RenderError};
 use microwave_client_api::{ApiClient, ApiError};
 use microwave_client_config::{Config, ConfigError};
 
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "one field per global CLI flag; clap needs a field per flag"
+)]
+#[derive(Debug)]
 pub struct Ui {
     pub format: OutputFormat,
     pub verbosity: u8,
@@ -47,6 +55,7 @@ pub struct Ui {
     pub environment: Option<String>,
 }
 
+#[derive(Debug)]
 pub struct Session {
     pub config: Config,
     pub ui: Ui,
@@ -159,11 +168,14 @@ impl Session {
     }
 
     /// Ask for confirmation unless `-y/--yes` was given. The default is "no".
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "default is the answer taken for an empty line; it is the prompt's default"
+    )]
     pub fn confirm(&self, prompt: &str, default: bool) -> Result<bool, CliError> {
         if self.ui.yes {
             return Ok(true);
         }
-        use std::io::Write;
         print!("{prompt} {} ", if default { "(Y/n)" } else { "(Y/N)" });
         std::io::stdout().flush().ok();
         let mut answer = String::new();
@@ -192,6 +204,8 @@ pub enum CliError {
     #[error("{0}")]
     Bootstrap(#[from] microwave_client_bootstrap::BootstrapError),
     #[error("{0}")]
+    Bastion(#[from] microwave_client_bastion::BastionError),
+    #[error("{0}")]
     DataBag(#[from] microwave_client_data_bag::DataBagError),
     #[error("{0}")]
     Admin(#[from] microwave_client_admin::AdminError),
@@ -207,6 +221,10 @@ pub enum CliError {
 
 /// Print a value: a command-specific summary in `summary` format, otherwise
 /// the requested interchange format.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "every caller builds the summary as an owned String; taking &str would add a borrow at each call site"
+)]
 pub fn emit(session: &Session, value: &Value, summary: String) -> Result<(), CliError> {
     match session.ui.format {
         OutputFormat::Summary => print!("{summary}"),
@@ -222,6 +240,10 @@ pub fn print_value(session: &Session, value: &Value) -> Result<(), CliError> {
 }
 
 /// Render a `{"name": "uri"}` map as a list, like knife's `format_list_for_display`.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "with_uri selects the knife display shape; a two-variant enum would only rename it"
+)]
 pub async fn list_map(session: &Session, path: &str, with_uri: bool) -> Result<(), CliError> {
     let raw = session.api().await?.get_json(path).await?;
     let map = raw.as_object().cloned().unwrap_or_default();
@@ -229,10 +251,10 @@ pub async fn list_map(session: &Session, path: &str, with_uri: bool) -> Result<(
     names.sort();
 
     if with_uri {
-        let text: String = names
-            .iter()
-            .map(|name| format!("{name}: {}\n", map[name].as_str().unwrap_or("")))
-            .collect();
+        let mut text = String::new();
+        for name in &names {
+            let _ = writeln!(text, "{name}: {}", map[name].as_str().unwrap_or(""));
+        }
         emit(session, &Value::Object(map), text)
     } else {
         let text = if names.is_empty() {

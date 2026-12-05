@@ -1,3 +1,7 @@
+#![expect(
+    clippy::unwrap_used,
+    reason = "integration test code: a panic is the assertion"
+)]
 mod common;
 
 use std::path::{Path, PathBuf};
@@ -148,7 +152,7 @@ fn state_port(env: &Env) -> u16 {
     assert_eq!(files.len(), 1, "expected exactly one state file");
     let text = std::fs::read_to_string(&files[0]).unwrap();
     let value: serde_json::Value = serde_json::from_str(&text).unwrap();
-    value["port"].as_u64().unwrap() as u16
+    u16::try_from(value["port"].as_u64().unwrap()).expect("the state port fits in u16")
 }
 
 #[test]

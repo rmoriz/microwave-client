@@ -5,6 +5,7 @@
 //! [`Session::api`].
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::str::FromStr;
 
 use clap::{Args, Subcommand, ValueEnum};
@@ -254,7 +255,10 @@ async fn bulk_change(
         return Ok(());
     }
 
-    let list: String = selected.iter().map(|name| format!("  {name}\n")).collect();
+    let mut list = String::new();
+    for name in &selected {
+        let _ = writeln!(list, "  {name}");
+    }
     println!(
         "The ACL of the following {} will be modified:\n\n{list}",
         object.as_str()
@@ -279,7 +283,10 @@ async fn bulk_change(
 }
 
 /// Apply one change to each requested permission, skipping unchanged ACEs.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the arguments are the ACL edit request itself; grouping them would add a one-use struct"
+)]
 async fn apply(
     api: &ApiClient,
     object: ObjectType,

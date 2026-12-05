@@ -1,3 +1,7 @@
+#![expect(
+    clippy::unwrap_used,
+    reason = "integration test code: a panic is the assertion"
+)]
 use std::path::Path;
 use std::sync::Mutex;
 
@@ -24,8 +28,8 @@ fn config_with_url(url: &str) -> String {
     format!("chef_server_url {url:?}\n")
 }
 
-fn resolve(locations: &Locations, overrides: Overrides) -> Result<Config, String> {
-    Config::resolve(locations, &overrides).map_err(|error| error.to_string())
+fn resolve(locations: &Locations, overrides: &Overrides) -> Result<Config, String> {
+    Config::resolve(locations, overrides).map_err(|error| error.to_string())
 }
 
 #[test]
@@ -47,7 +51,7 @@ fn explicit_config_wins_and_must_exist() {
         config_file: Some(explicit.clone()),
         ..Overrides::default()
     };
-    let config = resolve(&locations, overrides).unwrap();
+    let config = resolve(&locations, &overrides).unwrap();
     assert_eq!(config.chef_server_url.as_deref(), Some("https://explicit"));
     assert_eq!(config.config_file.as_deref(), Some(explicit.as_path()));
 
@@ -57,7 +61,7 @@ fn explicit_config_wins_and_must_exist() {
         config_file: Some(dir.path().join("missing.rb")),
         ..Overrides::default()
     };
-    let error = resolve(&locations, overrides).unwrap_err();
+    let error = resolve(&locations, &overrides).unwrap_err();
     assert!(error.contains("missing.rb"), "{error}");
 }
 
@@ -88,7 +92,7 @@ fn discovery_order_is_knife_home_cwd_ancestor_then_home() {
     );
 
     assert_eq!(
-        resolve(&locations, Overrides::default())
+        resolve(&locations, &Overrides::default())
             .unwrap()
             .chef_server_url
             .as_deref(),
@@ -96,7 +100,7 @@ fn discovery_order_is_knife_home_cwd_ancestor_then_home() {
     );
     std::fs::remove_file(knife_home.join("knife.rb")).unwrap();
     assert_eq!(
-        resolve(&locations, Overrides::default())
+        resolve(&locations, &Overrides::default())
             .unwrap()
             .chef_server_url
             .as_deref(),
@@ -104,7 +108,7 @@ fn discovery_order_is_knife_home_cwd_ancestor_then_home() {
     );
     std::fs::remove_file(locations.cwd.join("config.rb")).unwrap();
     assert_eq!(
-        resolve(&locations, Overrides::default())
+        resolve(&locations, &Overrides::default())
             .unwrap()
             .chef_server_url
             .as_deref(),
@@ -112,7 +116,7 @@ fn discovery_order_is_knife_home_cwd_ancestor_then_home() {
     );
     std::fs::remove_file(dir.path().join("project/.chef/config.rb")).unwrap();
     assert_eq!(
-        resolve(&locations, Overrides::default())
+        resolve(&locations, &Overrides::default())
             .unwrap()
             .chef_server_url
             .as_deref(),
@@ -134,7 +138,7 @@ fn config_file_overrides_credentials_and_cli_overrides_both() {
         &config_with_url("https://file"),
     );
 
-    let config = resolve(&locations, Overrides::default()).unwrap();
+    let config = resolve(&locations, &Overrides::default()).unwrap();
     assert_eq!(config.chef_server_url.as_deref(), Some("https://file"));
     assert_eq!(config.node_name.as_deref(), Some("from-credentials"));
 
@@ -143,7 +147,7 @@ fn config_file_overrides_credentials_and_cli_overrides_both() {
         node_name: Some("from-cli".into()),
         ..Overrides::default()
     };
-    let config = resolve(&locations, overrides).unwrap();
+    let config = resolve(&locations, &overrides).unwrap();
     assert_eq!(config.chef_server_url.as_deref(), Some("https://cli"));
     assert_eq!(config.node_name.as_deref(), Some("from-cli"));
 }
@@ -161,7 +165,7 @@ fn defaults_fill_node_name_from_login_and_find_the_default_key() {
         "-----BEGIN RSA PRIVATE KEY-----\n",
     );
 
-    let config = resolve(&locations, Overrides::default()).unwrap();
+    let config = resolve(&locations, &Overrides::default()).unwrap();
     assert_eq!(config.node_name.as_deref(), Some("mwc-user"));
     assert_eq!(
         config.client_key.as_deref(),
@@ -182,7 +186,7 @@ fn user_pem_is_the_key_fallback() {
         "-----BEGIN RSA PRIVATE KEY-----\n",
     );
 
-    let config = resolve(&locations, Overrides::default()).unwrap();
+    let config = resolve(&locations, &Overrides::default()).unwrap();
     assert_eq!(
         config.client_key.as_deref(),
         Some(locations.home.join(".chef/user.pem").as_path())
@@ -203,7 +207,7 @@ fn config_d_dir_files_apply_in_sorted_order() {
     );
     std::fs::write(dot_d.join("README"), "not ruby").unwrap();
 
-    let config = resolve(&locations, Overrides::default()).unwrap();
+    let config = resolve(&locations, &Overrides::default()).unwrap();
     assert_eq!(config.chef_server_url.as_deref(), Some("https://b"));
 }
 
@@ -217,7 +221,7 @@ fn local_mode_and_old_signing_versions_are_rejected() {
         local_mode: true,
         ..Overrides::default()
     };
-    let error = resolve(&locations, overrides).unwrap_err();
+    let error = resolve(&locations, &overrides).unwrap_err();
     assert!(error.contains("local mode"), "{error}");
 
     let overrides = Overrides {
@@ -227,7 +231,7 @@ fn local_mode_and_old_signing_versions_are_rejected() {
         )],
         ..Overrides::default()
     };
-    let error = resolve(&locations, overrides).unwrap_err();
+    let error = resolve(&locations, &overrides).unwrap_err();
     assert!(error.contains("1.3"), "{error}");
 }
 
@@ -237,7 +241,7 @@ fn missing_username_does_not_panic() {
     let locations = locations(dir.path());
     std::fs::create_dir_all(&locations.cwd).unwrap();
 
-    let config = resolve(&locations, Overrides::default()).unwrap();
+    let config = resolve(&locations, &Overrides::default()).unwrap();
     assert!(config.node_name.is_some());
 }
 
@@ -277,7 +281,7 @@ fn a_relative_client_key_resolves_against_the_config_file_directory() {
     let key = dir.path().join("project/.chef/admin.pem");
     write(&key, "-----BEGIN RSA PRIVATE KEY-----\n");
 
-    let config = resolve(&locations, Overrides::default()).unwrap();
+    let config = resolve(&locations, &Overrides::default()).unwrap();
     assert_eq!(config.config_file.as_deref(), Some(config_file.as_path()));
     assert_eq!(
         config.client_key.as_deref(),
@@ -303,6 +307,6 @@ fn a_key_next_to_the_config_file_wins_over_home() {
         "-----BEGIN RSA PRIVATE KEY-----\n",
     );
 
-    let config = resolve(&locations, Overrides::default()).unwrap();
+    let config = resolve(&locations, &Overrides::default()).unwrap();
     assert_eq!(config.client_key.as_deref(), Some(local_key.as_path()));
 }

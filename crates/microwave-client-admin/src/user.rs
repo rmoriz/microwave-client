@@ -73,6 +73,10 @@ fn insert_optional(body: &mut Map<String, Value>, key: &str, value: Option<&str>
 /// `recovery_authentication_enabled: false` (external auth disables local
 /// recovery auth), while a plain `user password` maps to `true`. This layer
 /// applies no policy; an empty password is treated as absent.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "the flag is the API field value itself; an enum would add a translation step"
+)]
 pub fn password_body(password: Option<&str>, recovery_authentication_enabled: bool) -> Value {
     let mut body = Map::new();
     insert_optional(&mut body, "password", password);

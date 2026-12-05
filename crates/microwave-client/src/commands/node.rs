@@ -1,5 +1,6 @@
 //! `mwc node …`
 
+use std::fmt::Write as _;
 use std::path::PathBuf;
 
 use clap::{Args, Subcommand};
@@ -184,7 +185,7 @@ async fn show(session: &Session, args: ShowArgs) -> Result<(), CliError> {
         let mut summary = String::new();
         if let Some(object) = selected.as_object() {
             for (attribute, value) in object {
-                summary.push_str(&format!("{attribute}: {value}\n"));
+                let _ = writeln!(summary, "{attribute}: {value}");
             }
         }
         return emit(session, &selected, summary);
@@ -281,7 +282,7 @@ async fn set_environment(session: &Session, args: SetEnvironmentArgs) -> Result<
         session,
         &args.name,
         move |node| {
-            node["chef_environment"] = Value::String(environment.clone());
+            node["chef_environment"] = Value::String(environment);
             Ok(())
         },
         &format!("Saved node[{}]", args.name),

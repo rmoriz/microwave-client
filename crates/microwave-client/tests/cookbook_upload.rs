@@ -1,3 +1,7 @@
+#![expect(
+    clippy::unwrap_used,
+    reason = "integration test code: a panic is the assertion"
+)]
 use std::path::{Path, PathBuf};
 
 use assert_cmd::Command;
@@ -44,10 +48,13 @@ fn mwc(server: &MockServer, home: &Path, key: &Path) -> Command {
 }
 
 fn recipe_checksum() -> String {
-    Md5::digest(b"package \"nginx\"\n")
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    use std::fmt::Write as _;
+
+    let mut checksum = String::new();
+    for byte in Md5::digest(b"package \"nginx\"\n") {
+        let _ = write!(checksum, "{byte:02x}");
+    }
+    checksum
 }
 
 async fn mount_happy_path(server: &MockServer) -> (String, String, String) {

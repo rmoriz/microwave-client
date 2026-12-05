@@ -1,3 +1,7 @@
+#![expect(
+    clippy::unwrap_used,
+    reason = "integration test code: a panic is the assertion"
+)]
 use std::path::{Path, PathBuf};
 
 use assert_cmd::Command;
@@ -26,9 +30,9 @@ fn setup(dir: &Path, server_url: &str) -> Env {
     std::fs::write(
         &config,
         format!(
-            "node_name \"admin\"\nclient_key {:?}\nchef_server_url {server_url:?}\nknife[:secret_file] = {:?}\n",
-            dir.join("admin.pem"),
-            secret,
+            "node_name \"admin\"\nclient_key \"{}\"\nchef_server_url {server_url:?}\nknife[:secret_file] = \"{}\"\n",
+            dir.join("admin.pem").display(),
+            secret.display(),
         ),
     )
     .unwrap();

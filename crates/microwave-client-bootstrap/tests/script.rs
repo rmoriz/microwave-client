@@ -1,3 +1,7 @@
+#![expect(
+    clippy::unwrap_used,
+    reason = "integration test code: a panic is the assertion"
+)]
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 use microwave_client_bootstrap::{

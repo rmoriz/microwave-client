@@ -77,19 +77,23 @@ async fn run_one(
         eprintln!("{prefix}ssh stderr is unavailable");
         return 255;
     };
-    let out_task = tokio::spawn(print_lines(stdout, prefix.clone(), false));
-    let err_task = tokio::spawn(print_lines(stderr, prefix, true));
+    let out_task = tokio::spawn(print_lines(stdout, prefix.clone(), Stream::Stdout));
+    let err_task = tokio::spawn(print_lines(stderr, prefix, Stream::Stderr));
     let status = child
         .wait()
         .await
-        .map(|status| status.code().unwrap_or(255))
-        .unwrap_or(255);
+        .map_or(255, |status| status.code().unwrap_or(255));
     let _ = out_task.await;
     let _ = err_task.await;
     status
 }
 
-async fn print_lines<R>(reader: R, prefix: String, stderr: bool)
+enum Stream {
+    Stdout,
+    Stderr,
+}
+
+async fn print_lines<R>(reader: R, prefix: String, stream: Stream)
 where
     R: AsyncRead + Unpin,
 {
@@ -100,7 +104,7 @@ where
         match reader.read_until(b'\n', &mut buffer).await {
             Ok(0) => break,
             Ok(_) => {
-                if stderr {
+                if matches!(stream, Stream::Stderr) {
                     let mut out = io::stderr();
                     let _ = out.write_all(prefix.as_bytes());
                     let _ = out.write_all(&buffer);

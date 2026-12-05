@@ -126,7 +126,10 @@ fn option_like_targets_and_manual_entries_are_rejected() {
         "data": {"target": "-oProxyCommand=echo PWNED", "fqdn": "x.example"}
     })];
     let selection = select_hosts(&rows, Some("wt0"), None);
-    assert!(selection.hosts.is_empty());
+    assert_eq!(selection.hosts, Vec::<microwave_client_ssh::Host>::new());
     assert_eq!(selection.skipped, 1);
-    assert!(manual_hosts("-oProxyCommand=id").is_empty());
+    assert_eq!(
+        manual_hosts("-oProxyCommand=id"),
+        Vec::<microwave_client_ssh::Host>::new()
+    );
 }

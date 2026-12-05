@@ -66,7 +66,7 @@ mod tests {
         missing.as_object_mut().unwrap().remove("auth_tag");
         assert!(!looks_encrypted(&missing));
 
-        let mut future = v3.clone();
+        let mut future = v3;
         future["version"] = json!(4);
         assert!(!looks_encrypted(&future));
 

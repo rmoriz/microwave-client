@@ -8,6 +8,7 @@ use crate::commands::CliError;
 use crate::exit;
 use microwave_client_api::{ApiClient, ApiError};
 
+#[derive(Debug)]
 pub enum SaveOutcome {
     Created(serde_json::Value),
     Updated(serde_json::Value),
@@ -23,6 +24,10 @@ pub async fn get_existing(api: &ApiClient, object_path: &str) -> Result<Option<V
 }
 
 /// Create or update an object when the caller already knows whether it exists.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "exists is the create/update switch; the caller already resolved it during a GET"
+)]
 pub async fn save_existing(
     api: &ApiClient,
     collection: &str,

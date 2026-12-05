@@ -14,6 +14,10 @@ use crate::metadata::{load as load_metadata, Metadata};
 use crate::CookbookError;
 use microwave_client_api::ApiClient;
 
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "one field per upload flag; an enum per flag would not make the call sites clearer"
+)]
 #[derive(Debug, Clone)]
 pub struct UploadOptions {
     pub cookbook_paths: Vec<PathBuf>,
@@ -253,7 +257,7 @@ async fn check_dependencies(api: &ApiClient, cookbooks: &[Cookbook]) -> Result<(
             if uploading.contains(dependency.as_str()) {
                 continue;
             }
-            let path = format!("cookbooks/{}", dependency);
+            let path = format!("cookbooks/{dependency}");
             let response = match api.get_json(&path).await {
                 Ok(response) => response,
                 Err(error) => {
@@ -267,15 +271,14 @@ async fn check_dependencies(api: &ApiClient, cookbooks: &[Cookbook]) -> Result<(
                 .get(dependency)
                 .and_then(|entry| entry.get("versions"))
                 .and_then(Value::as_array)
-                .map(|versions| {
+                .is_some_and(|versions| {
                     versions.iter().any(|version| {
                         version
                             .get("version")
                             .and_then(Value::as_str)
                             .is_some_and(|version| version_satisfies(version, constraint))
                     })
-                })
-                .unwrap_or(false);
+                });
             if !satisfied {
                 return Err(CookbookError::Invalid {
                     path: cookbook.directory.clone(),
@@ -416,9 +419,8 @@ async fn update_environment(
 }
 
 fn version_satisfies(version: &str, constraint: &str) -> bool {
-    let version = match parse_version(version) {
-        Some(version) => version,
-        None => return false,
+    let Some(version) = parse_version(version) else {
+        return false;
     };
     constraint.split(',').all(|part| {
         let part = part.trim();
@@ -429,9 +431,8 @@ fn version_satisfies(version: &str, constraint: &str) -> bool {
             .iter()
             .find_map(|operator| part.strip_prefix(operator).map(|rest| (*operator, rest)))
             .unwrap_or(("=", part));
-        let parts = match parse_version_parts(constraint.trim()) {
-            Some(parts) => parts,
-            None => return true,
+        let Some(parts) = parse_version_parts(constraint.trim()) else {
+            return true;
         };
         let constraint = [
             parts[0],

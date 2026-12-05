@@ -1,3 +1,7 @@
+#![expect(
+    clippy::unwrap_used,
+    reason = "integration test code: a panic is the assertion"
+)]
 //! `mwc user key …` and the `client key …` regression it shares code with.
 
 use std::path::Path;

@@ -1,5 +1,6 @@
 //! `mwc role …`
 
+use std::fmt::Write as _;
 use std::path::PathBuf;
 
 use clap::{Args, Subcommand};
@@ -149,7 +150,7 @@ async fn show(session: &Session, args: ShowArgs) -> Result<(), CliError> {
         role.description()
     );
     for entry in role.run_list() {
-        summary.push_str(&format!("  {entry}\n"));
+        let _ = writeln!(summary, "  {entry}");
     }
     emit(session, &raw, summary)
 }

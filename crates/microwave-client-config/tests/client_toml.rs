@@ -1,3 +1,7 @@
+#![expect(
+    clippy::unwrap_used,
+    reason = "integration test code: a panic is the assertion"
+)]
 use std::path::{Path, PathBuf};
 
 use microwave_client_config::{Config, Locations, Overrides};
@@ -17,10 +21,14 @@ fn locations(root: &Path) -> Locations {
     }
 }
 
-fn resolve(locations: &Locations, overrides: Overrides) -> Result<Config, String> {
-    Config::resolve(locations, &overrides).map_err(|error| error.to_string())
+fn resolve(locations: &Locations, overrides: &Overrides) -> Result<Config, String> {
+    Config::resolve(locations, overrides).map_err(|error| error.to_string())
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one fixture exercises every typed TOML key and convenience table"
+)]
 #[test]
 fn project_toml_applies_typed_keys_and_convenience_tables() {
     let dir = tempfile::tempdir().unwrap();
@@ -53,7 +61,7 @@ no_proxy = "localhost,127.0.0.1"
 "#,
     );
 
-    let config = resolve(&locations, Overrides::default()).unwrap();
+    let config = resolve(&locations, &Overrides::default()).unwrap();
     assert_eq!(config.node_name.as_deref(), Some("alice"));
     assert_eq!(
         config.chef_server_url.as_deref(),
@@ -108,21 +116,21 @@ no_proxy = "localhost,127.0.0.1"
         config
             .knife
             .get("bastion_local_port")
-            .and_then(|value| value.as_u64()),
+            .and_then(serde_json::value::Value::as_u64),
         Some(4443)
     );
     assert_eq!(
         config
             .knife
             .get("bastion_auto_start")
-            .and_then(|value| value.as_bool()),
+            .and_then(serde_json::value::Value::as_bool),
         Some(false)
     );
     assert_eq!(
         config
             .knife
             .get("bastion_timeout")
-            .and_then(|value| value.as_u64()),
+            .and_then(serde_json::value::Value::as_u64),
         Some(120)
     );
     assert_eq!(
@@ -148,14 +156,14 @@ fn the_nearest_project_file_wins_over_home() {
         "chef_server_url = \"https://project.example\"\n",
     );
 
-    let config = resolve(&locations, Overrides::default()).unwrap();
+    let config = resolve(&locations, &Overrides::default()).unwrap();
     assert_eq!(
         config.chef_server_url.as_deref(),
         Some("https://project.example")
     );
 
     std::fs::remove_file(dir.path().join("project/.microwave/client.toml")).unwrap();
-    let config = resolve(&locations, Overrides::default()).unwrap();
+    let config = resolve(&locations, &Overrides::default()).unwrap();
     assert_eq!(
         config.chef_server_url.as_deref(),
         Some("https://home.example")
@@ -182,7 +190,7 @@ log_level = "debug"
         "node_name = \"inner\"\nchef_server_url = \"https://inner.example\"\n",
     );
 
-    let config = resolve(&locations, Overrides::default()).unwrap();
+    let config = resolve(&locations, &Overrides::default()).unwrap();
     assert_eq!(config.node_name.as_deref(), Some("inner"));
     assert_eq!(
         config.chef_server_url.as_deref(),
@@ -215,7 +223,7 @@ fn toml_wins_over_knife_rb_and_cli_wins_over_toml() {
         "chef_server_url = \"https://toml.example\"\n",
     );
 
-    let config = resolve(&locations, Overrides::default()).unwrap();
+    let config = resolve(&locations, &Overrides::default()).unwrap();
     assert_eq!(
         config.chef_server_url.as_deref(),
         Some("https://toml.example")
@@ -223,7 +231,7 @@ fn toml_wins_over_knife_rb_and_cli_wins_over_toml() {
 
     let config = resolve(
         &locations,
-        Overrides {
+        &Overrides {
             server_url: Some("https://cli.example".into()),
             ..Overrides::default()
         },
@@ -245,6 +253,6 @@ fn malformed_toml_names_the_file() {
         "node_name = \"alice\"\n[bastion\n",
     );
 
-    let error = resolve(&locations, Overrides::default()).unwrap_err();
+    let error = resolve(&locations, &Overrides::default()).unwrap_err();
     assert!(error.contains("client.toml"), "{error}");
 }

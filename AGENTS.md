@@ -106,6 +106,10 @@ Tables are also useful per crate; the high-value crates are `auth`, `config`,
   codes, stdout/stderr and the exact request bodies.
 - SSH is testable without a network: set `MWC_SSH` to a fake script. The bastion
   and bootstrap suites use scripts that record argv and stdin.
+- Integration tests carry a crate-level
+  `#![expect(clippy::unwrap_used, reason = "...")]`: clippy's
+  `allow-unwrap-in-tests` only covers `#[test]` bodies, not shared helpers, and
+  a panic is the assertion in a test target.
 - Editor flows use a fake `EDITOR` script that rewrites the temp file.
 - Encrypted data bag fixtures and signing fixtures are committed, so CI does
   not need Ruby. Regenerate them only with `scripts/gen-*.rb` in a Chef checkout.

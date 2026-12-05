@@ -15,11 +15,12 @@ pub enum RenderError {
 /// Render a value in the requested interchange format.
 pub fn output(format: OutputFormat, value: &Value) -> Result<String, RenderError> {
     Ok(match format {
-        OutputFormat::Json => format!("{}\n", serde_json::to_string_pretty(value)?),
+        OutputFormat::Json | OutputFormat::Summary => {
+            format!("{}\n", serde_json::to_string_pretty(value)?)
+        }
         OutputFormat::Yaml => serde_yaml_ng::to_string(value)?,
         OutputFormat::Pp => format!("{}\n", ruby_pp(value)),
         OutputFormat::Text => text(value),
-        OutputFormat::Summary => format!("{}\n", serde_json::to_string_pretty(value)?),
     })
 }
 

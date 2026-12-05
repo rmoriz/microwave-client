@@ -56,6 +56,10 @@ pub struct Cli {
     pub command: Option<Commands>,
 }
 
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "one field per global CLI flag; clap needs a field per flag"
+)]
 #[derive(Debug, Default, Args)]
 pub struct GlobalOpts {
     /// The configuration file to use.

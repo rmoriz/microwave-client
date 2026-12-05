@@ -9,6 +9,10 @@ pub struct Host {
     pub prefix: String,
 }
 
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "one field per ssh flag; an enum per flag would not make the call sites clearer"
+)]
 #[derive(Debug, Clone)]
 pub struct SshSettings {
     pub user: Option<String>,

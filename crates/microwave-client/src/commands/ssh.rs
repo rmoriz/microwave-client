@@ -10,6 +10,10 @@ use microwave_client_ssh::{
 
 use crate::commands::{CliError, Session};
 
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "one field per ssh flag; clap needs a field per flag"
+)]
 #[derive(Debug, Args)]
 pub struct SshArgs {
     /// The Chef search query (or a space-separated host list with -m).
@@ -53,6 +57,10 @@ pub struct SshArgs {
     #[arg(short = 'i', long = "ssh-identity-file")]
     pub ssh_identity_file: Option<PathBuf>,
 
+    #[expect(
+        clippy::doc_markdown,
+        reason = "this doc comment is clap help text, not rustdoc"
+    )]
     /// SSH port (omit to let ssh_config decide).
     #[arg(short = 'p', long = "ssh-port", visible_alias = "connection-port")]
     pub ssh_port: Option<u16>,

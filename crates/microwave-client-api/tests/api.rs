@@ -1,3 +1,7 @@
+#![expect(
+    clippy::unwrap_used,
+    reason = "integration test code: a panic is the assertion"
+)]
 use base64::Engine;
 use microwave_client_api::url::object_path;
 use microwave_client_api::ApiClient;
@@ -52,7 +56,11 @@ fn verify_signature(request: &wiremock::Request, api_version: &str) -> String {
             None => break,
         }
     }
-    assert!(!authorization.is_empty());
+    assert_ne!(
+        authorization,
+        Vec::<String>::new(),
+        "the request must carry an X-Ops-Authorization header"
+    );
     let signature_bytes = base64::engine::general_purpose::STANDARD
         .decode(authorization.concat())
         .unwrap();

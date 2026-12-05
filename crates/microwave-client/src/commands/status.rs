@@ -1,5 +1,7 @@
 //! `mwc status` — node check-in status.
 
+use std::fmt::Write as _;
+
 use chrono::Utc;
 use clap::Args;
 use serde_json::{json, Value};
@@ -55,8 +57,9 @@ pub async fn run(session: &Session, args: StatusArgs) -> Result<(), CliError> {
         rows.reverse();
     }
     if let Some(minutes) = args.hide_by_mins {
+        let cutoff = i64::try_from(minutes.saturating_mul(60)).unwrap_or(i64::MAX);
         rows.retain(|row| match row.elapsed {
-            Some(elapsed) => elapsed >= (minutes * 60) as i64,
+            Some(elapsed) => elapsed >= cutoff,
             None => true,
         });
     }
@@ -88,13 +91,18 @@ pub async fn run(session: &Session, args: StatusArgs) -> Result<(), CliError> {
             row.name, row.environment, row.fqdn, row.ip
         );
         if args.run_list && !row.run_list.is_empty() {
-            line.push_str(&format!("  {}", row.run_list.join(", ")));
+            let _ = write!(line, "  {}", row.run_list.join(", "));
         }
         println!("{line}");
     }
     Ok(())
 }
 
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::as_conversions,
+    reason = "Ohai check-in time is POSIX seconds; the saturating float-to-int cast is intended"
+)]
 fn row_from(row: &Value, now: i64) -> Row {
     let automatic = row.get("automatic");
     let string = |name: &str| -> String {

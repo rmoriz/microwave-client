@@ -61,7 +61,7 @@ pub fn apply(map: &ConfigMap, base_dir: &Path, config: &mut Config) -> Result<()
                 }
             }
             "chef_server_url" => {
-                config.chef_server_url = Some(value_string(key, value)?.to_string())
+                config.chef_server_url = Some(value_string(key, value)?.to_string());
             }
             "cookbook_path" => {
                 config.cookbook_path = string_or_array(key, value)?
@@ -195,6 +195,10 @@ impl<'a> Lexer<'a> {
         }
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "a lexer reads best as one state machine over the input cursor"
+    )]
     fn tokenize(mut self) -> Result<Vec<Spanned>, ConfigError> {
         let mut tokens = Vec::new();
         while let Some(character) = self.peek() {
@@ -626,9 +630,8 @@ impl Parser {
 
     fn statement(&mut self, map: &mut ConfigMap) -> Result<(), ConfigError> {
         let line = self.line();
-        let name = match self.next().token {
-            Token::Ident(name) => name,
-            _ => return Err(self.error_at(line, "expected a configuration key")),
+        let Token::Ident(name) = self.next().token else {
+            return Err(self.error_at(line, "expected a configuration key"));
         };
 
         // The Ruby knife-bastion plugin is activated with a require in
@@ -683,7 +686,7 @@ impl Parser {
         };
         matches!(token(0), Some(Token::LBracket))
             && matches!(token(1), Some(Token::Colon))
-            && matches!(token(2), Some(Token::Ident(_)) | Some(Token::Str { .. }))
+            && matches!(token(2), Some(Token::Ident(_) | Token::Str { .. }))
             && matches!(token(3), Some(Token::RBracket))
             && matches!(token(4), Some(Token::Eq))
     }
@@ -695,7 +698,7 @@ impl Parser {
             Token::Ident(name) => self.expression_from_ident(name, line),
             Token::Int(value) => Ok(json!(value)),
             Token::Str { quote, raw } => Ok(Value::String(self.eval_string(&raw, quote, line)?)),
-            Token::Percent { kind, raw } => self.percent_value(kind, raw, line),
+            Token::Percent { kind, raw } => self.percent_value(kind, &raw, line),
             Token::Colon => match self.next().token {
                 Token::Ident(name) => Ok(Value::String(name)),
                 _ => Err(self.error_at(line, "expected a symbol name")),
@@ -743,9 +746,8 @@ impl Parser {
 
     fn file_method(&mut self, line: usize) -> Result<Value, ConfigError> {
         self.expect(&Token::Dot)?;
-        let method = match self.next().token {
-            Token::Ident(method) => method,
-            _ => return Err(self.error_at(line, "expected a File method")),
+        let Token::Ident(method) = self.next().token else {
+            return Err(self.error_at(line, "expected a File method"));
         };
         let (arguments, closed) = self.arguments()?;
         if !closed {
@@ -887,15 +889,10 @@ impl Parser {
         Ok(Value::Object(map))
     }
 
-    fn percent_value(
-        &mut self,
-        kind: char,
-        raw: String,
-        line: usize,
-    ) -> Result<Value, ConfigError> {
+    fn percent_value(&mut self, kind: char, raw: &str, line: usize) -> Result<Value, ConfigError> {
         match kind {
-            'q' => Ok(Value::String(unescape_single(&raw))),
-            'Q' => Ok(Value::String(self.eval_string(&raw, '"', line)?)),
+            'q' => Ok(Value::String(unescape_single(raw))),
+            'Q' => Ok(Value::String(self.eval_string(raw, '"', line)?)),
             'w' => Ok(Value::Array(
                 raw.split_whitespace()
                     .map(|word| Value::String(word.to_string()))
@@ -1048,13 +1045,12 @@ fn unescape_single(raw: &str) -> String {
     while let Some(character) = characters.next() {
         if character == '\\' {
             match characters.next() {
-                Some('\\') => output.push('\\'),
+                Some('\\') | None => output.push('\\'),
                 Some('\'') => output.push('\''),
                 Some(other) => {
                     output.push('\\');
                     output.push(other);
                 }
-                None => output.push('\\'),
             }
         } else {
             output.push(character);
@@ -1079,14 +1075,13 @@ fn normalize_path(path: &Path) -> String {
     for component in path.components() {
         match component {
             Component::RootDir => absolute = true,
-            Component::CurDir => {}
+            Component::CurDir | Component::Prefix(_) => {}
             Component::ParentDir => {
                 if parts.pop().is_none() && !absolute {
                     parts.push("..".to_string());
                 }
             }
             Component::Normal(part) => parts.push(part.to_string_lossy().into_owned()),
-            Component::Prefix(_) => {}
         }
     }
     let joined = parts.join("/");

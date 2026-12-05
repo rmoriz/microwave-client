@@ -1,3 +1,7 @@
+#![expect(
+    clippy::unwrap_used,
+    reason = "integration test code: a panic is the assertion"
+)]
 use microwave_client_bootstrap::{run_with, ssh_argv, HostKeyPolicy, SshSettings};
 
 fn settings() -> SshSettings {

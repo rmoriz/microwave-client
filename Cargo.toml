@@ -71,7 +71,10 @@ x509-parser = "0.18"
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "warn"          # each unsafe op needs its own unsafe block
 missing_debug_implementations = "warn"   # every public type implements Debug
-missing_docs = "warn"                    # [lib] document every public item
+# mwc is an application split into workspace-internal crates; none of them is
+# published, so there is no public API contract to document item by item.
+# Module-level docs and docs/ carry the design instead.
+missing_docs = "allow"
 unreachable_pub = "warn"                 # pub items that aren't actually exported
 rust_2018_idioms = { level = "warn", priority = -1 } # 2018-edition idioms, e.g. Formatter<'_>
 
@@ -84,8 +87,10 @@ pedantic = { level = "warn", priority = -1 }
 unwrap_used = "warn"                     # use ?, or expect("why this cannot fail")
 expect_used = "allow"                    # expect with a reason is the sanctioned form
 panic_in_result_fn = "warn"              # a fn returning Result shouldn't also panic
-missing_panics_doc = "warn"              # [lib] document reachable panics under # Panics
-missing_errors_doc = "warn"              # [lib] document failures under # Errors
+# # Errors/# Panics sections only matter for a published library API; these
+# crates are internal to the mwc binary (see missing_docs above).
+missing_panics_doc = "allow"
+missing_errors_doc = "allow"
 missing_assert_message = "warn"          # assert! says what went wrong (quiet inside #[test])
 
 # Suppressions must explain themselves and expire when no longer needed.
@@ -104,7 +109,9 @@ redundant_clone = "warn"                 # a clone whose original is never used 
 rc_buffer = "warn"                       # Rc<String> / Rc<Vec<T>>: use Rc<str> / Rc<[T]>
 
 # Evolution.
-exhaustive_enums = "warn"                # [lib] exported enums are #[non_exhaustive] (quiet in binaries)
+# Every crate ships from this workspace; a wildcard arm would not make adding a
+# variant any safer across crates we compile together anyway.
+exhaustive_enums = "allow"
 
 # Idioms.
 string_add = "warn"                      # build strings with format! or push_str, not +
@@ -113,8 +120,10 @@ wildcard_imports = "warn"                # no glob imports (use super::* in test
 # Output and debugging leftovers.
 dbg_macro = "warn"
 todo = "warn"
-print_stdout = "warn"                    # [lib] libraries log, they don't print
-print_stderr = "warn"                    # [lib] libraries log, they don't print
+# Printing is mwc's product: stdout carries the rendered result and stderr the
+# warnings/progress (see AGENTS.md "API and output").
+print_stdout = "allow"
+print_stderr = "allow"
 
 # Casts that silently lose information.
 as_conversions = "warn"                  # prefer From / TryFrom

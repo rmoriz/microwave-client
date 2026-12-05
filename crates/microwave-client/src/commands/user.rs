@@ -4,6 +4,7 @@
 //! `user list` is the exception: it lists the configured organization's
 //! members through the normal org-scoped client.
 
+use std::fmt::Write as _;
 use std::path::PathBuf;
 
 use clap::{Args, Subcommand};
@@ -259,10 +260,10 @@ async fn list(session: &Session, args: ListArgs) -> Result<(), CliError> {
         for (name, uri) in &entries {
             map.insert(name.clone(), Value::String(uri.clone()));
         }
-        let text: String = names
-            .iter()
-            .map(|name| format!("{name}: {}\n", map[name].as_str().unwrap_or("")))
-            .collect();
+        let mut text = String::new();
+        for name in &names {
+            let _ = writeln!(text, "{name}: {}", map[name].as_str().unwrap_or(""));
+        }
         emit(session, &Value::Object(map), text)
     } else {
         let text = if names.is_empty() {
@@ -524,7 +525,10 @@ async fn admin_memberships(
 }
 
 fn admin_group_member_message(name: &str, orgs: &[String]) -> String {
-    let list: String = orgs.iter().map(|org| format!("- {org}\n")).collect();
+    let mut list = String::new();
+    for org in orgs {
+        let _ = writeln!(list, "- {org}");
+    }
     format!(
         "{name} is in the 'admins' group of the following organization(s):\n\n{list}\n\
          Run this command again with the --remove-from-admin-groups option to\n\
@@ -533,7 +537,10 @@ fn admin_group_member_message(name: &str, orgs: &[String]) -> String {
 }
 
 fn empty_admin_group_message(name: &str, orgs: &[String]) -> String {
-    let list: String = orgs.iter().map(|org| format!("- {org}\n")).collect();
+    let mut list = String::new();
+    for org in orgs {
+        let _ = writeln!(list, "- {org}");
+    }
     format!(
         "{name} is the only member of the 'admins' group of the following organization(s):\n\n\
          {list}\nRemoving the only administrator of an organization can break it.\n\

@@ -6,6 +6,10 @@ use crate::commands::{print_value, CliError, Session};
 use crate::editor::{self, EditOptions};
 use microwave_client_api::url::object_path;
 
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "abort_on_disable mirrors one EditOptions flag every edit call site must decide"
+)]
 pub async fn edit_existing(
     session: &Session,
     segments: &[&str],

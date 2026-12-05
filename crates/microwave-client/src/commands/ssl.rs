@@ -16,6 +16,10 @@ use crate::commands::{CliError, Session};
 
 #[derive(Debug, Args)]
 pub struct TargetArgs {
+    #[expect(
+        clippy::doc_markdown,
+        reason = "this doc comment is clap help text, not rustdoc"
+    )]
     /// The server URL (defaults to chef_server_url).
     pub url: Option<String>,
 }
@@ -24,6 +28,10 @@ pub struct TargetArgs {
 pub enum SslCommand {
     /// Verify the server certificate chain.
     Check(TargetArgs),
+    #[expect(
+        clippy::doc_markdown,
+        reason = "this doc comment is clap help text, not rustdoc"
+    )]
     /// Save the server certificate into trusted_certs_dir.
     Fetch(TargetArgs),
 }
@@ -40,6 +48,10 @@ struct Target {
     port: u16,
 }
 
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "verify selects chain validation; the only caller passes the CLI flag"
+)]
 async fn connect(
     session: &Session,
     args: &TargetArgs,

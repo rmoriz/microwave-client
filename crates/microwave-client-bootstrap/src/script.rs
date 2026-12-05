@@ -1,5 +1,7 @@
 //! Renders the POSIX shell script that configures a Cinc node.
 
+use std::fmt::Write as _;
+
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 use serde_json::{json, Map, Value};
@@ -232,49 +234,53 @@ fn install_block(install: &InstallSettings) -> String {
     }
     block.push_str("if ! command -v cinc-client >/dev/null 2>&1; then\n");
     block.push_str("  if command -v curl >/dev/null 2>&1; then\n");
-    block.push_str(&format!(
-        "    curl -fsSL {} -o \"$tmp_dir/install.sh\" || fallback=1\n",
+    let _ = writeln!(
+        block,
+        "    curl -fsSL {} -o \"$tmp_dir/install.sh\" || fallback=1",
         shell_quote(&install.url)
-    ));
+    );
     block.push_str("  fi\n");
     block.push_str("  if [ \"${fallback:-0}\" = 1 ] || ! command -v curl >/dev/null 2>&1; then\n");
     block.push_str("    if command -v wget >/dev/null 2>&1; then\n");
-    block.push_str(&format!(
-        "      wget -qO \"$tmp_dir/install.sh\" {} || exit 1\n",
+    let _ = writeln!(
+        block,
+        "      wget -qO \"$tmp_dir/install.sh\" {} || exit 1",
         shell_quote(&install.url)
-    ));
+    );
     block.push_str("    else\n");
     block.push_str("      echo 'ERROR: neither curl nor wget is available' >&2\n");
     block.push_str("      exit 1\n");
     block.push_str("    fi\n");
     block.push_str("  fi\n");
-    block.push_str(&format!(
-        "  sh \"$tmp_dir/install.sh\" -P cinc -c {} -v {}\n",
+    let _ = writeln!(
+        block,
+        "  sh \"$tmp_dir/install.sh\" -P cinc -c {} -v {}",
         install.channel, install.version
-    ));
+    );
     block.push_str("fi\n\n");
     block
 }
 
 fn client_rb(opts: &BootstrapOptions) -> String {
     let mut content = String::new();
-    content.push_str(&format!(
-        "chef_server_url \"{}\"\n",
+    let _ = writeln!(
+        content,
+        "chef_server_url \"{}\"",
         ruby_string(&opts.chef_server_url)
-    ));
-    content.push_str(&format!("node_name \"{}\"\n", ruby_string(&opts.node_name)));
+    );
+    let _ = writeln!(content, "node_name \"{}\"", ruby_string(&opts.node_name));
     if let Some(mode) = opts.ssl_verify_mode {
         let mode = match mode {
             NodeSslVerifyMode::Peer => "verify_peer",
             NodeSslVerifyMode::None => "verify_none",
         };
-        content.push_str(&format!("ssl_verify_mode :{mode}\n"));
+        let _ = writeln!(content, "ssl_verify_mode :{mode}");
     }
     if let Some(verify) = opts.verify_api_cert {
-        content.push_str(&format!("verify_api_cert {verify}\n"));
+        let _ = writeln!(content, "verify_api_cert {verify}");
     }
     if let Some(level) = &opts.log_level {
-        content.push_str(&format!("log_level :{}\n", ruby_string(level)));
+        let _ = writeln!(content, "log_level :{}", ruby_string(level));
     }
     content.push_str("log_location STDOUT\n");
     if opts.secret.is_some() {

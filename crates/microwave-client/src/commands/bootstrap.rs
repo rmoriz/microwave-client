@@ -32,6 +32,10 @@ pub enum SslModeArg {
     None,
 }
 
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "one field per bootstrap flag; clap needs a field per flag"
+)]
 #[derive(Debug, Args)]
 pub struct BootstrapArgs {
     /// The target: [USER@]HOST, optionally prefixed with ssh://.
@@ -547,10 +551,10 @@ pub async fn run(session: &Session, args: BootstrapArgs) -> Result<(), CliError>
     let node_api = session.api_with_credentials(&name, &private_key).await?;
     let mut normal = resolved.options.attributes.clone();
     let attribute_run_list = normal.remove("run_list");
-    let run_list = if !resolved.options.run_list.is_empty() {
-        serde_json::json!(&resolved.options.run_list)
-    } else {
+    let run_list = if resolved.options.run_list.is_empty() {
         attribute_run_list.unwrap_or_else(|| serde_json::json!([]))
+    } else {
+        serde_json::json!(&resolved.options.run_list)
     };
     if !resolved.options.tags.is_empty() {
         normal.insert(

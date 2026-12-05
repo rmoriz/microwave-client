@@ -5,6 +5,7 @@
 //! (`/users/NAME/keys`) and use [`Session::root_api`]. Both share the protocol,
 //! so the command set is generic over [`Actor`].
 
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use clap::{Args, Subcommand};
@@ -128,7 +129,7 @@ async fn list(session: &Session, actor: Actor, name: &str) -> Result<(), CliErro
         for key in keys {
             let name = key.get("name").and_then(Value::as_str).unwrap_or("");
             let uri = key.get("uri").and_then(Value::as_str).unwrap_or("");
-            lines.push_str(&format!("{name}: {uri}\n"));
+            let _ = writeln!(lines, "{name}: {uri}");
         }
     }
     match session.ui.format {

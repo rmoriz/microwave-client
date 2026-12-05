@@ -278,7 +278,10 @@ async fn show(session: &Session, args: ShowArgs) -> Result<(), CliError> {
         Some(ItemState::Encrypted) => {
             if let Some(secret) = source.load()? {
                 eprintln!("Encrypted data bag detected, decrypting with provided secret.");
-                Value::Object(decrypt_item(raw.as_object().unwrap(), &secret)?)
+                let object = raw.as_object().ok_or_else(|| {
+                    CliError::Message("encrypted data bag item is not a JSON object".to_string())
+                })?;
+                Value::Object(decrypt_item(object, &secret)?)
             } else {
                 eprintln!(
                     "Encrypted data bag detected, but no secret provided for decoding. Displaying encrypted data."
@@ -401,7 +404,10 @@ async fn edit_item(session: &Session, args: &EditArgs) -> Result<(), CliError> {
     };
 
     let editable = if encrypted {
-        Value::Object(decrypt_item(raw, secret.as_ref().unwrap())?)
+        let secret = secret
+            .as_ref()
+            .ok_or_else(|| CliError::Message("the data bag secret is unavailable".to_string()))?;
+        Value::Object(decrypt_item(raw, secret)?)
     } else {
         current.clone()
     };
@@ -504,8 +510,7 @@ async fn from_file(session: &Session, args: FromFileArgs) -> Result<(), CliError
         let existing_state = existing
             .as_ref()
             .and_then(Value::as_object)
-            .map(item_state)
-            .unwrap_or(ItemState::Plain);
+            .map_or(ItemState::Plain, item_state);
         if existing_state == ItemState::Mixed {
             return Err(CliError::Message(format!(
                 "the existing data bag item {id} mixes encrypted and plaintext values"
@@ -523,11 +528,10 @@ async fn from_file(session: &Session, args: FromFileArgs) -> Result<(), CliError
                     )
                 })?);
             }
-            let encrypted = Value::Object(encrypt_item(
-                object,
-                loaded_secret.as_ref().unwrap(),
-                version,
-            )?);
+            let secret = loaded_secret.as_ref().ok_or_else(|| {
+                CliError::Message("the data bag secret is unavailable".to_string())
+            })?;
+            let encrypted = Value::Object(encrypt_item(object, secret, version)?);
             eprintln!("Encrypting data bag item {id} using provided secret.");
             encrypted
         } else {
@@ -539,10 +543,10 @@ async fn from_file(session: &Session, args: FromFileArgs) -> Result<(), CliError
                 .await?;
         match outcome {
             object_file::SaveOutcome::Created(_) => {
-                println!("Created data_bag_item[{id}]")
+                println!("Created data_bag_item[{id}]");
             }
             object_file::SaveOutcome::Updated(_) => {
-                println!("Updated data_bag_item[{id}]")
+                println!("Updated data_bag_item[{id}]");
             }
         }
     }

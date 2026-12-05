@@ -1,3 +1,7 @@
+#![expect(
+    clippy::unwrap_used,
+    reason = "integration test code: a panic is the assertion"
+)]
 //! Live integration against a running Chef-compatible server.
 //!
 //! Set `MW_KNIFE_IT_URL` (including `/organizations/<org>`), `MW_KNIFE_IT_CLIENT`
@@ -56,26 +60,35 @@ fn mwc(args: &[&str]) -> Output {
             key,
         ]);
     }
-    full.extend(args.iter().map(|arg| arg.to_string()));
+    full.extend(args.iter().map(std::string::ToString::to_string));
     run(&full)
 }
 
 fn expect_success(output: Output, what: &str) -> String {
+    let Output {
+        status,
+        stdout,
+        stderr,
+    } = output;
     assert!(
-        output.status.success(),
+        status.success(),
         "{what} failed: {}\n{}",
-        String::from_utf8_lossy(&output.stderr),
-        String::from_utf8_lossy(&output.stdout)
+        String::from_utf8_lossy(&stderr),
+        String::from_utf8_lossy(&stdout)
     );
-    String::from_utf8_lossy(&output.stdout).into_owned()
+    String::from_utf8_lossy(&stdout).into_owned()
 }
 
-fn write_json(dir: &Path, name: &str, value: serde_json::Value) -> PathBuf {
+fn write_json(dir: &Path, name: &str, value: &serde_json::Value) -> PathBuf {
     let path = dir.join(name);
-    std::fs::write(&path, serde_json::to_vec_pretty(&value).unwrap()).unwrap();
+    std::fs::write(&path, serde_json::to_vec_pretty(value).unwrap()).unwrap();
     path
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one end-to-end live workflow: node, role, environment, data bag, search and raw"
+)]
 #[test]
 fn live_workflow() {
     if std::env::var("MW_KNIFE_IT_URL").is_err()
@@ -106,7 +119,7 @@ fn live_workflow() {
     let node_file = write_json(
         dir.path(),
         "node.json",
-        serde_json::json!({"name": node, "run_list": [], "chef_environment": "_default"}),
+        &serde_json::json!({"name": node, "run_list": [], "chef_environment": "_default"}),
     );
     cleanup.add(vec![
         "-y".into(),
@@ -131,14 +144,9 @@ fn live_workflow() {
     let role_file = write_json(
         dir.path(),
         "role.json",
-        serde_json::json!({"name": role, "run_list": [], "default_attributes": {}, "override_attributes": {}}),
+        &serde_json::json!({"name": role, "run_list": [], "default_attributes": {}, "override_attributes": {}}),
     );
-    cleanup.add(vec![
-        "-y".into(),
-        "role".into(),
-        "delete".into(),
-        role.clone(),
-    ]);
+    cleanup.add(vec!["-y".into(), "role".into(), "delete".into(), role]);
     expect_success(
         mwc(&["role", "from", "file", role_file.to_str().unwrap()]),
         "role from file",
@@ -149,7 +157,7 @@ fn live_workflow() {
     let environment_file = write_json(
         dir.path(),
         "environment.json",
-        serde_json::json!({
+        &serde_json::json!({
             "name": environment,
             "cookbook_versions": {},
             "default_attributes": {},
@@ -160,7 +168,7 @@ fn live_workflow() {
         "-y".into(),
         "environment".into(),
         "delete".into(),
-        environment.clone(),
+        environment,
     ]);
     expect_success(
         mwc(&[
@@ -178,7 +186,7 @@ fn live_workflow() {
     let item_file = write_json(
         dir.path(),
         "item.json",
-        serde_json::json!({"id": "item1", "value": "x"}),
+        &serde_json::json!({"id": "item1", "value": "x"}),
     );
     cleanup.add(vec![
         "-y".into(),
@@ -266,8 +274,7 @@ fn live_workflow() {
     let org_url = std::env::var("MW_KNIFE_IT_URL").unwrap();
     let root = org_url
         .split_once("/organizations/")
-        .map(|(root, _)| root)
-        .unwrap_or(&org_url);
+        .map_or(org_url.as_str(), |(root, _)| root);
     let status = run(&[
         "-s".into(),
         root.into(),

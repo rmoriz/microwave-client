@@ -1,7 +1,7 @@
 //! SSH bastion support: an OpenSSH SOCKS tunnel and the settings that drive it.
 //!
 //! Reference: `eligible/knife-bastion` (MIT). The tunnel is an OpenSSH
-//! ControlMaster (`ssh -f -M -S <socket> -D 127.0.0.1:<port> … sleep <timeout>`),
+//! `ControlMaster` (`ssh -f -M -S <socket> -D 127.0.0.1:<port> … sleep <timeout>`),
 //! which gives a clean `-O check`/`-O exit` lifecycle without `lsof` or PID
 //! files.
 
@@ -144,7 +144,9 @@ fn parse_port(value: &Value) -> Result<u16, BastionError> {
         _ => None,
     };
     match number {
-        Some(port) if (1..=65535).contains(&port) => Ok(port as u16),
+        Some(port) if (1..=65535).contains(&port) => {
+            Ok(u16::try_from(port).expect("the range check bounds the port to u16"))
+        }
         _ => Err(BastionError::InvalidPort(value.to_string())),
     }
 }
@@ -156,7 +158,7 @@ fn env_non_empty(name: &str) -> Option<String> {
         .filter(|value| !value.is_empty())
 }
 
-/// The ControlMaster socket lives in a short, user- and home-private `/tmp`
+/// The `ControlMaster` socket lives in a short, user- and home-private `/tmp`
 /// directory: `$HOME/.chef/...` easily exceeds the ~104-byte Unix socket path
 /// limit, and keying by the home directory keeps test `HOME`s (and separate
 /// installations) from sharing sockets with the real one. One master per
@@ -234,9 +236,7 @@ fn target_tag(host: &str, user: &str) -> String {
 }
 
 pub fn home_dir() -> PathBuf {
-    std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."))
+    std::env::var_os("HOME").map_or_else(|| PathBuf::from("."), PathBuf::from)
 }
 
 pub fn ssh_binary() -> String {
@@ -281,7 +281,7 @@ pub fn configured_timeout(config: &Config) -> u64 {
 
 /// The port of a live tunnel that mwc started for this host/user, if any.
 ///
-/// The ControlMaster socket is the source of truth. The state file lets a
+/// The `ControlMaster` socket is the source of truth. The state file lets a
 /// second invocation find the ephemeral port the first one chose.
 pub fn active_port(settings: &Settings) -> Option<u16> {
     let state = read_state(&settings.home, &settings.host, &settings.user)?;
@@ -437,6 +437,10 @@ pub fn exit_args(settings: &Settings) -> Vec<String> {
     ]
 }
 
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "capture is the one mode switch: capture output versus attach the terminal"
+)]
 pub fn run_ssh(args: &[String], capture: bool) -> Result<ExitStatus, BastionError> {
     let binary = ssh_binary();
     let mut command = Command::new(&binary);
@@ -458,9 +462,7 @@ pub fn run_ssh(args: &[String], capture: bool) -> Result<ExitStatus, BastionErro
 }
 
 pub fn master_running(settings: &Settings) -> bool {
-    run_ssh(&check_args(settings), true)
-        .map(|status| status.success())
-        .unwrap_or(false)
+    run_ssh(&check_args(settings), true).is_ok_and(|status| status.success())
 }
 
 #[derive(Debug)]
@@ -475,11 +477,12 @@ pub struct State {
 fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_secs())
-        .unwrap_or(0)
+        .map_or(0, |duration| duration.as_secs())
 }
 
 pub fn write_state(settings: &Settings, timeout: u64) -> Result<State, BastionError> {
+    use std::io::Write;
+
     let now = now();
     let state = State {
         host: settings.host.clone(),
@@ -510,7 +513,6 @@ pub fn write_state(settings: &Settings, timeout: u64) -> Result<State, BastionEr
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    use std::io::Write;
     let write = (|| -> std::io::Result<()> {
         let mut file = options.open(&temporary)?;
         file.write_all(&contents)?;
@@ -570,7 +572,7 @@ pub fn remove_state(home: &Path, host: &str, user: &str) {
     }
 }
 
-/// The host part of chef_server_url, for display.
+/// The host part of `chef_server_url`, for display.
 pub fn chef_host(config: &Config) -> String {
     config
         .chef_server_url

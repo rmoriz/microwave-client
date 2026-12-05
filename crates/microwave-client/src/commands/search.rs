@@ -1,5 +1,7 @@
 //! `mwc search` — Chef search.
 
+use std::fmt::Write as _;
+
 use clap::Args;
 use serde_json::{json, Map, Value};
 
@@ -89,7 +91,7 @@ pub async fn run(session: &Session, args: SearchArgs) -> Result<(), CliError> {
                     .filter_map(Value::as_str)
                     .collect::<Vec<_>>()
                     .join(", ");
-                line.push_str(&format!("  run_list: {entries}"));
+                let _ = write!(line, "  run_list: {entries}");
             }
         }
         println!("{line}");
@@ -135,8 +137,9 @@ pub async fn fetch_all(
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
-    if (rows.len() as u64) > total {
-        total = rows.len() as u64;
+    let row_count = u64::try_from(rows.len()).unwrap_or(u64::MAX);
+    if row_count > total {
+        total = row_count;
     }
 
     let mut offset = start + page_rows;
@@ -177,7 +180,7 @@ async fn fetch_page(
 
 fn ids(rows: &[Value]) -> Vec<String> {
     rows.iter()
-        .map(|row| row.get("data").map(id_for).unwrap_or_else(|| id_for(row)))
+        .map(|row| row.get("data").map_or_else(|| id_for(row), id_for))
         .collect()
 }
 

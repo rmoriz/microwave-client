@@ -5,6 +5,10 @@ use std::io::Write;
 use crate::commands::CliError;
 
 /// Ask a question on stdout and read one line from stdin.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "use_defaults mirrors the --default flag; the question and its default stay separate"
+)]
 pub fn ask(question: &str, default: Option<&str>, use_defaults: bool) -> Result<String, CliError> {
     if use_defaults {
         if let Some(default) = default {

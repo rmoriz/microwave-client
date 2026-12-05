@@ -1,3 +1,7 @@
+#![expect(
+    clippy::unwrap_used,
+    reason = "integration test code: a panic is the assertion"
+)]
 use std::path::{Path, PathBuf};
 
 use microwave_client_config::credentials::{active_profile, load_credentials};
@@ -123,7 +127,7 @@ fn inline_private_key_pem_goes_to_contents() {
 fn explicit_credentials_file_must_exist() {
     let (_dir, mut locations) = fixture();
     let missing = locations.home.join("missing-credentials");
-    locations.credentials_file = Some(missing.clone());
+    locations.credentials_file = Some(missing);
 
     let error = load_credentials(&locations, None).unwrap_err();
     assert!(error.to_string().contains("missing-credentials"), "{error}");

@@ -7,10 +7,12 @@
 
 use std::path::Path;
 
+#[derive(Debug)]
 pub struct Chefignore {
     patterns: Vec<Pattern>,
 }
 
+#[derive(Debug)]
 struct Pattern {
     glob: String,
     negated: bool,
@@ -77,9 +79,8 @@ impl Pattern {
                     None => return false,
                 }
             }
-        } else {
-            path.split('/').any(|component| glob(&self.glob, component))
         }
+        path.split('/').any(|component| glob(&self.glob, component))
     }
 }
 

@@ -15,6 +15,10 @@ pub struct ConfigureArgs {
     pub initial: bool,
 }
 
+#[expect(
+    clippy::unused_async,
+    reason = "every command handler shares the same async dispatch signature"
+)]
 pub async fn run(session: &Session, args: ConfigureArgs) -> Result<(), CliError> {
     if args.initial {
         return Err(CliError::Message(
@@ -22,9 +26,7 @@ pub async fn run(session: &Session, args: ConfigureArgs) -> Result<(), CliError>
         ));
     }
 
-    let home = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."));
+    let home = std::env::var_os("HOME").map_or_else(|| PathBuf::from("."), PathBuf::from);
     let directory = home.join(".chef");
     let file = directory.join("credentials");
 

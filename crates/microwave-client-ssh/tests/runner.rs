@@ -1,4 +1,8 @@
 #![cfg(unix)]
+#![expect(
+    clippy::unwrap_used,
+    reason = "integration test code: a panic is the assertion"
+)]
 
 use std::os::unix::fs::PermissionsExt;
 

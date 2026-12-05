@@ -230,9 +230,15 @@ mod tests {
             groupname: "admins".to_string(),
             orgname: Some("acme".to_string()),
             actors: Actors {
-                users: users.iter().map(|name| name.to_string()).collect(),
-                clients: clients.iter().map(|name| name.to_string()).collect(),
-                groups: groups.iter().map(|name| name.to_string()).collect(),
+                users: users.iter().map(std::string::ToString::to_string).collect(),
+                clients: clients
+                    .iter()
+                    .map(std::string::ToString::to_string)
+                    .collect(),
+                groups: groups
+                    .iter()
+                    .map(std::string::ToString::to_string)
+                    .collect(),
             },
         }
     }

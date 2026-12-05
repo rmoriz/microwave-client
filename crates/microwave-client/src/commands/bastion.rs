@@ -43,7 +43,7 @@ fn settings(session: &Session) -> Result<Settings, CliError> {
 }
 
 fn fail(error: BastionError) -> CliError {
-    CliError::Message(error.to_string())
+    CliError::from(error)
 }
 
 fn print_info(
@@ -150,6 +150,10 @@ async fn status(session: &Session) -> Result<(), CliError> {
     Ok(())
 }
 
+#[expect(
+    clippy::unused_async,
+    reason = "the bastion subcommands share one async dispatch signature"
+)]
 async fn stop(session: &Session) -> Result<(), CliError> {
     let settings = settings(session)?;
     if active_port(&settings).is_none() && !master_running(&settings) {

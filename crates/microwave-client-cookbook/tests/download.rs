@@ -1,3 +1,7 @@
+#![expect(
+    clippy::unwrap_used,
+    reason = "integration test code: a panic is the assertion"
+)]
 use std::path::PathBuf;
 
 use microwave_client_api::ApiClient;
@@ -292,7 +296,7 @@ async fn a_cookbook_without_versions_is_an_error() {
 fn version_listing_and_directory_helpers() {
     let response = json!({"nginx": {"versions": [{"version": "1.0.0"}, {"version": "2.0.0"}]}});
     assert_eq!(versions_of(&response, "nginx"), vec!["1.0.0", "2.0.0"]);
-    assert!(versions_of(&response, "missing").is_empty());
+    assert_eq!(versions_of(&response, "missing"), Vec::<String>::new());
     assert!(!directory_exists(std::path::Path::new(
         "/nonexistent/mwc-download"
     )));

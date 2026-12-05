@@ -1,3 +1,7 @@
+#![expect(
+    clippy::unwrap_used,
+    reason = "integration test code: a panic is the assertion"
+)]
 use std::path::Path;
 
 use assert_cmd::Command;
@@ -37,7 +41,7 @@ fn mwc(server: &MockServer, home: &Path, key: &Path) -> Command {
     command
 }
 
-fn node_body(tags: serde_json::Value) -> serde_json::Value {
+fn node_body(tags: &serde_json::Value) -> serde_json::Value {
     json!({
         "name": "web1",
         "chef_environment": "_default",
@@ -80,7 +84,7 @@ async fn node_run_list_add_remove_and_set() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
         .and(path("/organizations/e2e/nodes/web1"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(node_body(json!([]))))
+        .respond_with(ResponseTemplate::new(200).set_body_json(node_body(&json!([]))))
         .mount(&server)
         .await;
 
@@ -89,7 +93,7 @@ async fn node_run_list_add_remove_and_set() {
         .and(body_partial_json(
             json!({"run_list": ["recipe[a]", "role[web]"], "chef_environment": "_default"}),
         ))
-        .respond_with(ResponseTemplate::new(200).set_body_json(node_body(json!([]))))
+        .respond_with(ResponseTemplate::new(200).set_body_json(node_body(&json!([]))))
         .mount(&server)
         .await;
 
@@ -103,7 +107,7 @@ async fn node_run_list_add_remove_and_set() {
     Mock::given(method("PUT"))
         .and(path("/organizations/e2e/nodes/web1"))
         .and(body_partial_json(json!({"run_list": ["recipe[a]"]})))
-        .respond_with(ResponseTemplate::new(200).set_body_json(node_body(json!([]))))
+        .respond_with(ResponseTemplate::new(200).set_body_json(node_body(&json!([]))))
         .mount(&server)
         .await;
     mwc(&server, &home, &key)
@@ -116,7 +120,7 @@ async fn node_run_list_add_remove_and_set() {
         .and(body_partial_json(
             json!({"run_list": ["role[x]", "recipe[y]"]}),
         ))
-        .respond_with(ResponseTemplate::new(200).set_body_json(node_body(json!([]))))
+        .respond_with(ResponseTemplate::new(200).set_body_json(node_body(&json!([]))))
         .mount(&server)
         .await;
     mwc(&server, &home, &key)
@@ -145,13 +149,13 @@ async fn role_clear_and_node_environment_set() {
 
     Mock::given(method("GET"))
         .and(path("/organizations/e2e/nodes/web1"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(node_body(json!([]))))
+        .respond_with(ResponseTemplate::new(200).set_body_json(node_body(&json!([]))))
         .mount(&server)
         .await;
     Mock::given(method("PUT"))
         .and(path("/organizations/e2e/nodes/web1"))
         .and(body_partial_json(json!({"chef_environment": "prod"})))
-        .respond_with(ResponseTemplate::new(200).set_body_json(node_body(json!([]))))
+        .respond_with(ResponseTemplate::new(200).set_body_json(node_body(&json!([]))))
         .mount(&server)
         .await;
 
@@ -206,13 +210,13 @@ async fn tag_create_delete_and_list() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
         .and(path("/organizations/e2e/nodes/web1"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(node_body(json!(["a"]))))
+        .respond_with(ResponseTemplate::new(200).set_body_json(node_body(&json!(["a"]))))
         .mount(&server)
         .await;
     Mock::given(method("PUT"))
         .and(path("/organizations/e2e/nodes/web1"))
         .and(body_partial_json(json!({"normal": {"tags": ["a", "b"]}})))
-        .respond_with(ResponseTemplate::new(200).set_body_json(node_body(json!(["a", "b"]))))
+        .respond_with(ResponseTemplate::new(200).set_body_json(node_body(&json!(["a", "b"]))))
         .mount(&server)
         .await;
 
@@ -297,13 +301,13 @@ async fn from_file_updates_an_existing_object() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
         .and(path("/organizations/e2e/nodes/web1"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(node_body(json!([]))))
+        .respond_with(ResponseTemplate::new(200).set_body_json(node_body(&json!([]))))
         .mount(&server)
         .await;
     Mock::given(method("PUT"))
         .and(path("/organizations/e2e/nodes/web1"))
         .and(body_partial_json(json!({"name": "web1"})))
-        .respond_with(ResponseTemplate::new(200).set_body_json(node_body(json!([]))))
+        .respond_with(ResponseTemplate::new(200).set_body_json(node_body(&json!([]))))
         .mount(&server)
         .await;
 
