@@ -315,3 +315,179 @@ async fn node_stream_forwards_initial_last_event_id() {
 }
 
 const SAMPLE: &str = "id: boot-1\nevent: log\ndata: {\"org\":\"e2e\",\"node_name\":\"web-01\",\"kind\":\"log\",\"ts\":\"2026-12-16T10:00:01.000Z\",\"line\":\"hello\"}\n\n";
+
+const FINITE_STREAM: &str = "id: boot-9\nevent: log\ndata: {\"org\":\"e2e\",\"node_name\":\"web-01\",\"run_id\":\"run-1\",\"ts\":\"2026-12-16T10:00:01.120Z\",\"kind\":\"log\",\"level\":\"info\",\"line\":\"first\"}\n\n";
+
+async fn mount_403(server: &MockServer) {
+    Mock::given(method("GET"))
+        .and(path("/organizations/e2e/converge-stream"))
+        .respond_with(ResponseTemplate::new(403).set_body_json(json!({"error": "denied"})))
+        .expect(1)
+        .mount(server)
+        .await;
+}
+
+async fn mount_once(server: &MockServer, body: &str) {
+    Mock::given(method("GET"))
+        .and(path("/organizations/e2e/converge-stream"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "text/event-stream")
+                .set_body_string(body),
+        )
+        .up_to_n_times(1)
+        .mount(server)
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn reconnect_resumes_with_last_event_id() {
+    let server = MockServer::start().await;
+    mount_once(&server, FINITE_STREAM).await;
+    mount_403(&server).await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (home, key) = setup(dir.path());
+
+    mwc(&server, &home, &key)
+        .args(["node", "stream"])
+        .assert()
+        .code(1)
+        .stdout("10:00:01 web-01 log info first\n")
+        .stderr(predicate::str::contains("reconnecting").and(predicate::str::contains("403")));
+
+    let requests = server.received_requests().await.unwrap();
+    assert_eq!(requests.len(), 2);
+    assert!(
+        requests[0].headers.get("last-event-id").is_none(),
+        "the first request has no Last-Event-ID"
+    );
+    assert_eq!(header(&requests[1], "last-event-id"), "boot-9");
+    verify_signed_path(&requests[1], "/organizations/e2e/converge-stream");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn resync_without_id_clears_the_cursor() {
+    let server = MockServer::start().await;
+    mount_once(&server, "event: resync\ndata: {}\n\n").await;
+    mount_403(&server).await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (home, key) = setup(dir.path());
+
+    mwc(&server, &home, &key)
+        .args(["node", "stream", "--last-event-id", "old-1"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("resync"));
+
+    let requests = server.received_requests().await.unwrap();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(header(&requests[0], "last-event-id"), "old-1");
+    assert!(
+        requests[1].headers.get("last-event-id").is_none(),
+        "an id-less resync must clear the stored cursor"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn control_event_and_malformed_json_ids_advance_the_cursor() {
+    let server = MockServer::start().await;
+    mount_once(
+        &server,
+        concat!(
+            "id: boot-7\nevent: dropped\ndata: {\"dropped\":2}\n\n",
+            "id: boot-8\nevent: log\ndata: {bad\n\n",
+        ),
+    )
+    .await;
+    mount_403(&server).await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (home, key) = setup(dir.path());
+
+    mwc(&server, &home, &key)
+        .args(["node", "stream"])
+        .assert()
+        .code(1)
+        .stdout("")
+        .stderr(
+            predicate::str::contains("dropped 2 events")
+                .and(predicate::str::contains("malformed JSON")),
+        );
+
+    let requests = server.received_requests().await.unwrap();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(header(&requests[1], "last-event-id"), "boot-8");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn initial_503_retries_honoring_retry_after_until_fatal_error() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/organizations/e2e/converge-stream"))
+        .respond_with(
+            ResponseTemplate::new(503)
+                .insert_header("retry-after", "0")
+                .set_body_json(json!({"error": "overloaded"})),
+        )
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    mount_403(&server).await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (home, key) = setup(dir.path());
+
+    mwc(&server, &home, &key)
+        .args(["node", "stream"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("overloaded").and(predicate::str::contains("retrying")));
+
+    let requests = server.received_requests().await.unwrap();
+    assert_eq!(requests.len(), 2);
+
+    let no_reconnect_server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/organizations/e2e/converge-stream"))
+        .respond_with(
+            ResponseTemplate::new(503)
+                .insert_header("retry-after", "0")
+                .set_body_json(json!({"error": "overloaded"})),
+        )
+        .expect(1)
+        .mount(&no_reconnect_server)
+        .await;
+
+    mwc(&no_reconnect_server, &home, &key)
+        .args(["node", "stream", "--no-reconnect"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("503"));
+
+    let requests = no_reconnect_server.received_requests().await.unwrap();
+    assert_eq!(requests.len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn initial_transport_error_fails_fast_without_reconnect() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    drop(listener);
+
+    let dir = tempfile::tempdir().unwrap();
+    let (home, key) = setup(dir.path());
+    let url = format!("http://{address}/organizations/e2e");
+
+    let started = Instant::now();
+    mwc_url(&url, &home, &key)
+        .args(["node", "stream"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("failed"));
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "initial transport errors must fail fast without reconnect"
+    );
+}

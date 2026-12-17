@@ -14,7 +14,7 @@ use microwave_client_api::url::encode_query;
 use microwave_client_api::{ApiClient, ApiError};
 
 const UNSUPPORTED_FORMAT: &str = "node stream supports -F summary, text and json";
-const RECONNECT_DELAY: Duration = Duration::from_secs(1);
+const MAX_RECONNECT_DELAY: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Args)]
 pub struct StreamArgs {
@@ -30,9 +30,37 @@ pub struct StreamArgs {
     pub no_reconnect: bool,
 }
 
+#[derive(Debug)]
+struct Backoff {
+    next: Duration,
+}
+
+impl Backoff {
+    fn new() -> Self {
+        Self {
+            next: Duration::from_secs(1),
+        }
+    }
+
+    fn next(&mut self) -> Duration {
+        let delay = self.next;
+        self.next = delay.saturating_mul(2).min(MAX_RECONNECT_DELAY);
+        delay
+    }
+
+    fn reset(&mut self) {
+        self.next = Duration::from_secs(1);
+    }
+}
+
 enum ConnectionEnd {
     Eof,
     BrokenPipe,
+}
+
+enum ReadError {
+    Retryable(CliError),
+    Fatal(CliError),
 }
 
 pub async fn run(session: &Session, args: StreamArgs) -> Result<(), CliError> {
@@ -43,40 +71,87 @@ pub async fn run(session: &Session, args: StreamArgs) -> Result<(), CliError> {
 
     let path = stream_path(args.node.as_deref());
     let mut stdout = io::stdout();
-    let mut response = connect(
-        session,
-        &path,
-        args.last_event_id.as_deref(),
-        args.node.as_deref(),
-    )
-    .await?;
+    let mut cursor = args.last_event_id;
+    let mut backoff = Backoff::new();
+    let mut established = false;
 
     loop {
-        match read_stream(format, response, &mut stdout).await {
+        let response = match connect(session, &path, cursor.as_deref()).await {
+            Ok(response) => {
+                established = true;
+                response
+            }
+            Err(error) => {
+                let retryable = match &error {
+                    ApiError::Server { status: 503, .. } => true,
+                    ApiError::Transport { .. } | ApiError::TransportBastion { .. } => established,
+                    _ => false,
+                };
+                if args.no_reconnect || !retryable {
+                    return Err(map_connect_error(error, args.node.as_deref()));
+                }
+                let (delay, notice) = connect_retry_notice(&error, &mut backoff);
+                warn(&notice);
+                tokio::time::sleep(delay).await;
+                continue;
+            }
+        };
+
+        match read_stream(format, response, &mut stdout, &mut cursor, &mut backoff).await {
             Ok(ConnectionEnd::BrokenPipe) => return Ok(()),
             Ok(ConnectionEnd::Eof) => {
                 if args.no_reconnect {
                     return Ok(());
                 }
-                warn("WARNING: stream disconnected; reconnecting in 1s");
+                let delay = backoff.next();
+                warn(&format!(
+                    "WARNING: stream disconnected; reconnecting in {}s",
+                    delay.as_secs()
+                ));
+                tokio::time::sleep(delay).await;
             }
-            Err(error) => {
+            Err(ReadError::Fatal(error)) => return Err(error),
+            Err(ReadError::Retryable(error)) => {
                 if args.no_reconnect {
                     return Err(error);
                 }
+                let delay = backoff.next();
                 warn(&format!(
-                    "WARNING: stream disconnected ({error}); reconnecting in 1s"
+                    "WARNING: stream disconnected ({error}); reconnecting in {}s",
+                    delay.as_secs()
                 ));
+                tokio::time::sleep(delay).await;
             }
         }
-        tokio::time::sleep(RECONNECT_DELAY).await;
-        response = connect(
-            session,
-            &path,
-            args.last_event_id.as_deref(),
-            args.node.as_deref(),
-        )
-        .await?;
+    }
+}
+
+fn connect_retry_notice(error: &ApiError, backoff: &mut Backoff) -> (Duration, String) {
+    match error {
+        ApiError::Server {
+            status: 503,
+            retry_after_seconds,
+            ..
+        } => {
+            let delay = (*retry_after_seconds).map_or_else(|| backoff.next(), Duration::from_secs);
+            (
+                delay,
+                format!(
+                    "WARNING: converge stream overloaded (HTTP 503); retrying in {}s",
+                    delay.as_secs()
+                ),
+            )
+        }
+        other => {
+            let delay = backoff.next();
+            (
+                delay,
+                format!(
+                    "WARNING: stream disconnected ({other}); reconnecting in {}s",
+                    delay.as_secs()
+                ),
+            )
+        }
     }
 }
 
@@ -91,16 +166,20 @@ async fn connect(
     session: &Session,
     path: &str,
     last_event_id: Option<&str>,
-    node: Option<&str>,
-) -> Result<reqwest::Response, CliError> {
-    let api: &ApiClient = session.api().await?;
+) -> Result<reqwest::Response, ApiError> {
+    let api: &ApiClient = session.api().await.map_err(api_error)?;
     let mut headers = Vec::new();
     if let Some(id) = last_event_id {
         headers.push(("last-event-id", id));
     }
-    api.get_stream(path, &headers)
-        .await
-        .map_err(|error| map_connect_error(error, node))
+    api.get_stream(path, &headers).await
+}
+
+fn api_error(error: CliError) -> ApiError {
+    match error {
+        CliError::Api(error) => error,
+        other => ApiError::Config(other.to_string()),
+    }
 }
 
 fn map_connect_error(error: ApiError, node: Option<&str>) -> CliError {
@@ -120,23 +199,33 @@ async fn read_stream(
     format: OutputFormat,
     mut response: reqwest::Response,
     stdout: &mut impl Write,
-) -> Result<ConnectionEnd, CliError> {
+    cursor: &mut Option<String>,
+    backoff: &mut Backoff,
+) -> Result<ConnectionEnd, ReadError> {
     let mut decoder = SseDecoder::new();
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|error| CliError::Message(format!("stream read failed: {error}")))?
-    {
-        let events = decoder
-            .push(&chunk)
-            .map_err(|error| CliError::Message(format!("invalid event stream: {error}")))?;
+    while let Some(chunk) = response.chunk().await.map_err(|error| {
+        ReadError::Retryable(CliError::Message(format!("stream read failed: {error}")))
+    })? {
+        let events = decoder.push(&chunk).map_err(|error| {
+            ReadError::Retryable(CliError::Message(format!("invalid event stream: {error}")))
+        })?;
         for event in events {
-            if !handle_event(format, &event, stdout)? {
+            backoff.reset();
+            update_cursor(&event, cursor);
+            if !handle_event(format, &event, stdout).map_err(ReadError::Fatal)? {
                 return Ok(ConnectionEnd::BrokenPipe);
             }
         }
     }
     Ok(ConnectionEnd::Eof)
+}
+
+fn update_cursor(event: &SseEvent, cursor: &mut Option<String>) {
+    if let Some(id) = &event.id {
+        *cursor = Some(id.clone());
+    } else if event.event.as_deref() == Some("resync") {
+        *cursor = None;
+    }
 }
 
 fn handle_event(
@@ -175,9 +264,8 @@ fn render_json_envelope(event: &SseEvent, data: &Value) -> String {
     if let Some(id) = &event.id {
         envelope.insert("id".to_string(), Value::String(id.clone()));
     }
-    if let Some(name) = &event.event {
-        envelope.insert("event".to_string(), Value::String(name.clone()));
-    }
+    let event_name = event.event.as_deref().unwrap_or("message");
+    envelope.insert("event".to_string(), Value::String(event_name.to_string()));
     envelope.insert("data".to_string(), data.clone());
     Value::Object(envelope).to_string()
 }
@@ -403,5 +491,67 @@ mod tests {
     fn write_line_returns_false_on_broken_pipe() {
         let mut writer = BrokenPipeWriter;
         assert!(!write_line(&mut writer, "hello").unwrap());
+    }
+
+    #[test]
+    fn backoff_starts_at_one_second_doubles_to_cap_and_resets() {
+        let mut backoff = Backoff::new();
+        let delays: Vec<u64> = (0..6).map(|_| backoff.next().as_secs()).collect();
+        assert_eq!(delays, vec![1, 2, 4, 8, 16, 30]);
+        assert_eq!(backoff.next().as_secs(), 30);
+        backoff.reset();
+        assert_eq!(backoff.next().as_secs(), 1);
+    }
+
+    #[test]
+    fn json_envelope_defaults_unnamed_events_to_message() {
+        let event = SseEvent {
+            id: None,
+            event: None,
+            data: "{\"line\":\"x\"}".to_string(),
+        };
+        let rendered = render_json_envelope(&event, &json!({"line": "x"}));
+        let envelope: Value = serde_json::from_str(&rendered).unwrap();
+        assert_eq!(envelope["event"], json!("message"));
+        assert_eq!(envelope["data"]["line"], json!("x"));
+        assert!(envelope.get("id").is_none());
+    }
+
+    #[test]
+    fn cursor_updates_from_every_id_and_clears_on_idless_resync() {
+        let mut cursor = Some("old-1".to_string());
+
+        let with_id = SseEvent {
+            id: Some("boot-7".to_string()),
+            event: Some("dropped".to_string()),
+            data: "{}".to_string(),
+        };
+        update_cursor(&with_id, &mut cursor);
+        assert_eq!(cursor.as_deref(), Some("boot-7"));
+
+        let resync_with_id = SseEvent {
+            id: Some("boot-8".to_string()),
+            event: Some("resync".to_string()),
+            data: "{}".to_string(),
+        };
+        update_cursor(&resync_with_id, &mut cursor);
+        assert_eq!(cursor.as_deref(), Some("boot-8"));
+
+        let resync_without_id = SseEvent {
+            id: None,
+            event: Some("resync".to_string()),
+            data: "{}".to_string(),
+        };
+        update_cursor(&resync_without_id, &mut cursor);
+        assert_eq!(cursor, None);
+
+        let mut cursor = Some("keep".to_string());
+        let plain_without_id = SseEvent {
+            id: None,
+            event: Some("log".to_string()),
+            data: "{}".to_string(),
+        };
+        update_cursor(&plain_without_id, &mut cursor);
+        assert_eq!(cursor.as_deref(), Some("keep"));
     }
 }
