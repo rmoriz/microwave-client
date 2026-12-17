@@ -7,3 +7,4 @@ pub mod exit;
 pub mod model;
 pub mod prompt;
 pub mod render;
+pub mod sse;
