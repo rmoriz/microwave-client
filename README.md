@@ -274,6 +274,10 @@ mwc node stream web-01          # server-side ?node=web-01 filter
 mwc node stream web-01 -F json  # NDJSON for scripts
 ```
 
+- `chef_server_url` must include the organization path
+  (`https://host/organizations/<org>`), like the rest of the API. A flat root
+  URL fails before connecting with a configuration error instead of turning
+  the resulting `404` into a misleading server-config hint.
 - The server must opt in with `[converge_stream] enabled = true`; otherwise
   the route returns `404` and, when no `NODE` is given, `mwc` explains how to
   enable it (a `404` for an explicit `NODE` does not include that hint).

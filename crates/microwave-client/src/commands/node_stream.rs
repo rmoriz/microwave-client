@@ -68,6 +68,7 @@ pub async fn run(session: &Session, args: StreamArgs) -> Result<(), CliError> {
     if matches!(format, OutputFormat::Yaml | OutputFormat::Pp) {
         return Err(CliError::Message(UNSUPPORTED_FORMAT.to_string()));
     }
+    validate_server_url(session)?;
 
     let path = stream_path(args.node.as_deref());
     let mut stdout = io::stdout();
@@ -156,6 +157,30 @@ fn connect_retry_notice(error: &ApiError, backoff: &mut Backoff) -> (Duration, S
             )
         }
     }
+}
+
+fn validate_server_url(session: &Session) -> Result<(), CliError> {
+    let Some(raw) = session.config.chef_server_url.as_deref() else {
+        return Ok(());
+    };
+    let parsed = reqwest::Url::parse(raw)
+        .map_err(|error| CliError::Message(format!("invalid chef_server_url {raw:?}: {error}")))?;
+    if has_organization_path(parsed.path()) {
+        return Ok(());
+    }
+    Err(CliError::Message(format!(
+        "mwc node stream requires an organization-scoped chef_server_url \
+         (https://host/organizations/<org>); current chef_server_url is {raw:?}\n\
+         add /organizations/<org> to chef_server_url or pass -s"
+    )))
+}
+
+fn has_organization_path(path: &str) -> bool {
+    let mut segments = path.rsplit('/').filter(|segment| !segment.is_empty());
+    matches!(
+        (segments.next(), segments.next()),
+        (Some(_), Some("organizations"))
+    )
 }
 
 fn stream_path(node: Option<&str>) -> String {
@@ -417,6 +442,18 @@ mod tests {
         fn flush(&mut self) -> io::Result<()> {
             Err(io::Error::new(io::ErrorKind::BrokenPipe, "closed"))
         }
+    }
+
+    #[test]
+    fn organization_path_accepts_only_an_org_scoped_base_path() {
+        assert!(has_organization_path("/organizations/acme"));
+        assert!(has_organization_path("/organizations/acme/"));
+        assert!(has_organization_path("/chef/organizations/acme"));
+
+        assert!(!has_organization_path("/"));
+        assert!(!has_organization_path("/organizations"));
+        assert!(!has_organization_path("/organizations/acme/nodes"));
+        assert!(!has_organization_path("/nodes"));
     }
 
     #[test]

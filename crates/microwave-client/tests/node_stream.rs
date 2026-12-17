@@ -229,6 +229,28 @@ async fn node_stream_rejects_yaml_and_pp() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn node_stream_requires_an_organization_scoped_server_url() {
+    let server = MockServer::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (home, key) = setup(dir.path());
+
+    mwc_url(&server.uri(), &home, &key)
+        .args(["node", "stream", "--no-reconnect"])
+        .assert()
+        .code(1)
+        .stderr(
+            predicate::str::contains("chef_server_url")
+                .and(predicate::str::contains("organizations/<org>"))
+                .and(predicate::str::contains("converge_stream").not()),
+        );
+
+    assert!(
+        server.received_requests().await.unwrap().is_empty(),
+        "a flat server URL must fail before connecting"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn node_stream_404_without_node_hints_at_server_config() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
