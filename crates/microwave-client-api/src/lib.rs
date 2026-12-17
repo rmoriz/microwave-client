@@ -149,6 +149,88 @@ impl ApiClient {
         path: &str,
         body: Option<&[u8]>,
     ) -> Result<Vec<u8>, ApiError> {
+        let (request, url) = self.signed_request(method, path, body, "application/json")?;
+
+        let response = request
+            .send()
+            .await
+            .map_err(|source| self.transport(url.as_str(), source))?;
+        let status = response.status().as_u16();
+        let bytes = response
+            .bytes()
+            .await
+            .map_err(|source| ApiError::Transport {
+                url: url.to_string(),
+                source,
+            })?;
+        if !(200..300).contains(&status) {
+            return Err(ApiError::from_response(status, &bytes));
+        }
+        Ok(bytes.to_vec())
+    }
+
+    /// Send a signed streaming GET and return the unread response.
+    ///
+    /// Extra headers are forwarded unsigned. Invalid header names or values
+    /// fail with [`ApiError::Config`] before anything is sent.
+    pub async fn get_stream(
+        &self,
+        path: &str,
+        extra_headers: &[(&str, &str)],
+    ) -> Result<reqwest::Response, ApiError> {
+        let mut headers = Vec::with_capacity(extra_headers.len());
+        for (name, value) in extra_headers {
+            let name =
+                reqwest::header::HeaderName::from_bytes(name.as_bytes()).map_err(|error| {
+                    ApiError::Config(format!("invalid extra header name {name:?}: {error}"))
+                })?;
+            let value = reqwest::header::HeaderValue::from_str(value).map_err(|error| {
+                ApiError::Config(format!("invalid value for header {name}: {error}"))
+            })?;
+            headers.push((name, value));
+        }
+
+        let (mut request, url) =
+            self.signed_request(Method::GET, path, None, "text/event-stream")?;
+        for (name, value) in headers {
+            request = request.header(name, value);
+        }
+        let response = request
+            .send()
+            .await
+            .map_err(|source| self.transport(url.as_str(), source))?;
+        let status = response.status().as_u16();
+        if !(200..300).contains(&status) {
+            let retry_after_seconds = response
+                .headers()
+                .get("retry-after")
+                .and_then(|value| value.to_str().ok())
+                .and_then(|value| value.trim().parse::<u64>().ok());
+            let bytes = response
+                .bytes()
+                .await
+                .map_err(|source| ApiError::Transport {
+                    url: url.to_string(),
+                    source,
+                })?;
+            return Err(ApiError::from_response_with_retry_after(
+                status,
+                &bytes,
+                retry_after_seconds,
+            ));
+        }
+        Ok(response)
+    }
+
+    /// Build the signed request with shared X-Ops headers. The caller adds any
+    /// request-specific headers and sends it.
+    fn signed_request(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&[u8]>,
+        accept: &str,
+    ) -> Result<(reqwest::RequestBuilder, Url), ApiError> {
         let (url, signing_path) = self.url_for(path)?;
         let body_bytes = body.unwrap_or(&[]);
         let timestamp = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
@@ -180,7 +262,7 @@ impl ApiClient {
         let mut request = self
             .http
             .request(method, url.clone())
-            .header("accept", "application/json")
+            .header("accept", accept)
             .header("user-agent", &self.user_agent)
             .header("x-chef-version", KNIFE_COMPAT_VERSION)
             .header("x-ops-server-api-version", &self.api_version)
@@ -196,23 +278,7 @@ impl ApiClient {
                 .header("content-type", "application/json")
                 .body(body_bytes.to_vec());
         }
-
-        let response = request
-            .send()
-            .await
-            .map_err(|source| self.transport(url.as_str(), source))?;
-        let status = response.status().as_u16();
-        let bytes = response
-            .bytes()
-            .await
-            .map_err(|source| ApiError::Transport {
-                url: url.to_string(),
-                source,
-            })?;
-        if !(200..300).contains(&status) {
-            return Err(ApiError::from_response(status, &bytes));
-        }
-        Ok(bytes.to_vec())
+        Ok((request, url))
     }
 
     pub async fn get_json(&self, path: &str) -> Result<Value, ApiError> {

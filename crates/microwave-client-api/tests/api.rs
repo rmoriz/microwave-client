@@ -38,6 +38,16 @@ fn header(request: &wiremock::Request, name: &str) -> String {
         .to_string()
 }
 
+fn header_from_response(response: &reqwest::Response, name: &str) -> String {
+    response
+        .headers()
+        .get(name)
+        .unwrap_or_else(|| panic!("missing response header {name}"))
+        .to_str()
+        .unwrap()
+        .to_string()
+}
+
 fn verify_signature(request: &wiremock::Request, api_version: &str) -> String {
     let canonical = format!(
         "Method:{}\nPath:{}\nX-Ops-Content-Hash:{}\nX-Ops-Sign:version=1.3\nX-Ops-Timestamp:{}\nX-Ops-UserId:{}\nX-Ops-Server-API-Version:{}",
@@ -366,4 +376,99 @@ async fn missing_key_or_server_is_a_config_error() {
     let mut missing_server = config(&server);
     missing_server.chef_server_url = None;
     assert!(ApiClient::new(&missing_server, 0, None).is_err());
+}
+
+#[tokio::test]
+async fn stream_get_is_signed_and_forwards_extra_headers() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/organizations/e2e/converge-stream"))
+        .and(query_param("node", "web 1"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw("data: {}\n\n", "text/event-stream"))
+        .mount(&server)
+        .await;
+
+    let client = ApiClient::new(&config(&server), 0, None).unwrap();
+    let mut response = client
+        .get_stream(
+            "converge-stream?node=web%201",
+            &[("last-event-id", "boot-1")],
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(
+        header_from_response(&response, "content-type"),
+        "text/event-stream"
+    );
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.unwrap() {
+        body.extend_from_slice(&chunk);
+    }
+    assert_eq!(body, b"data: {}\n\n");
+
+    let requests = server.received_requests().await.unwrap();
+    let request = &requests[0];
+    assert_eq!(header(request, "accept"), "text/event-stream");
+    assert_eq!(header(request, "last-event-id"), "boot-1");
+    assert_eq!(
+        header(request, "x-ops-content-hash"),
+        "47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU="
+    );
+    let canonical = verify_signature(request, "2");
+    assert!(canonical.contains("Path:/organizations/e2e/converge-stream"));
+    assert!(!canonical.contains("?node="));
+}
+
+#[tokio::test]
+async fn stream_errors_keep_retry_after_seconds() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/organizations/e2e/overflow"))
+        .respond_with(
+            ResponseTemplate::new(503)
+                .insert_header("retry-after", "3")
+                .set_body_json(serde_json::json!({"error": ["overloaded"]})),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/organizations/e2e/missing"))
+        .respond_with(
+            ResponseTemplate::new(404).set_body_json(serde_json::json!({"error": ["not found"]})),
+        )
+        .mount(&server)
+        .await;
+
+    let client = ApiClient::new(&config(&server), 0, None).unwrap();
+    match client.get_stream("overflow", &[]).await.unwrap_err() {
+        microwave_client_api::ApiError::Server {
+            status,
+            message,
+            retry_after_seconds,
+        } => {
+            assert_eq!(status, 503);
+            assert!(message.contains("overloaded"), "{message}");
+            assert_eq!(retry_after_seconds, Some(3));
+        }
+        other => panic!("expected Server error, got {other:?}"),
+    }
+    let error = client
+        .get_stream("missing", &[])
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("404"), "{error}");
+    assert!(error.contains("not found"), "{error}");
+}
+
+#[tokio::test]
+async fn stream_rejects_invalid_extra_headers() {
+    let server = MockServer::start().await;
+    let client = ApiClient::new(&config(&server), 0, None).unwrap();
+    match client.get_stream("x", &[("bad header", "v")]).await {
+        Err(microwave_client_api::ApiError::Config(_)) => {}
+        Ok(_) => panic!("expected Config error for an invalid header name"),
+        Err(other) => panic!("expected Config error, got {other:?}"),
+    }
 }

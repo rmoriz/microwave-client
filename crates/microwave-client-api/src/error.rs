@@ -13,7 +13,11 @@ pub enum ApiError {
     )]
     TransportBastion { url: String, source: reqwest::Error },
     #[error("HTTP {status}: {message}")]
-    Server { status: u16, message: String },
+    Server {
+        status: u16,
+        message: String,
+        retry_after_seconds: Option<u64>,
+    },
     #[error("invalid JSON response from {path}: {message}: {snippet}")]
     InvalidJson {
         path: String,
@@ -26,6 +30,14 @@ pub enum ApiError {
 
 impl ApiError {
     pub(crate) fn from_response(status: u16, body: &[u8]) -> Self {
+        Self::from_response_with_retry_after(status, body, None)
+    }
+
+    pub(crate) fn from_response_with_retry_after(
+        status: u16,
+        body: &[u8],
+        retry_after_seconds: Option<u64>,
+    ) -> Self {
         let text = String::from_utf8_lossy(body).trim().to_string();
         let mut message = extract_message(&text).unwrap_or_else(|| snippet(&text, 200));
         if message.is_empty() {
@@ -34,7 +46,11 @@ impl ApiError {
         if status == 401 || status == 403 {
             message.push_str(" (check client_name and client_key)");
         }
-        Self::Server { status, message }
+        Self::Server {
+            status,
+            message,
+            retry_after_seconds,
+        }
     }
 
     pub(crate) fn invalid_json(path: &str, error: &serde_json::Error, body: &[u8]) -> Self {

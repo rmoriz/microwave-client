@@ -407,7 +407,9 @@ async fn post_user(session: &Session, body: &Value) -> Result<Value, CliError> {
     let v1 = session.root_api_versioned("1").await?;
     match v1.post_json("users", body).await {
         Ok(created) => Ok(created),
-        Err(ApiError::Server { status, message }) if version_rejected(status, &message) => {
+        Err(ApiError::Server {
+            status, message, ..
+        }) if version_rejected(status, &message) => {
             let v0 = session.root_api_versioned("0").await?;
             Ok(v0.post_json("users", body).await?)
         }
@@ -608,7 +610,9 @@ async fn reregister(session: &Session, args: ReregisterArgs) -> Result<(), CliEr
     let api = session.root_api_versioned("0").await?;
     let updated = match api.put_json(&path, &user).await {
         Ok(updated) => updated,
-        Err(ApiError::Server { status, message }) if version_rejected(status, &message) => {
+        Err(ApiError::Server {
+            status, message, ..
+        }) if version_rejected(status, &message) => {
             return Err(CliError::Message(format!(
                 "`user reregister` needs API version 0, which this server rejects: {message}"
             )))
