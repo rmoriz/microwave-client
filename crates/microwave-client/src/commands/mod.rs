@@ -14,6 +14,7 @@ pub mod environment;
 pub mod group;
 pub mod key;
 pub mod node;
+pub mod node_stream;
 pub mod object_file;
 pub mod org;
 pub mod raw;

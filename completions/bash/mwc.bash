@@ -832,6 +832,9 @@ _mwc() {
             mwc__subcmd__help__subcmd__node,show)
                 cmd="mwc__subcmd__help__subcmd__node__subcmd__show"
                 ;;
+            mwc__subcmd__help__subcmd__node,stream)
+                cmd="mwc__subcmd__help__subcmd__node__subcmd__stream"
+                ;;
             mwc__subcmd__help__subcmd__node__subcmd__environment,set)
                 cmd="mwc__subcmd__help__subcmd__node__subcmd__environment__subcmd__set"
                 ;;
@@ -1000,6 +1003,9 @@ _mwc() {
             mwc__subcmd__node,show)
                 cmd="mwc__subcmd__node__subcmd__show"
                 ;;
+            mwc__subcmd__node,stream)
+                cmd="mwc__subcmd__node__subcmd__stream"
+                ;;
             mwc__subcmd__node__subcmd__environment,help)
                 cmd="mwc__subcmd__node__subcmd__environment__subcmd__help"
                 ;;
@@ -1050,6 +1056,9 @@ _mwc() {
                 ;;
             mwc__subcmd__node__subcmd__help,show)
                 cmd="mwc__subcmd__node__subcmd__help__subcmd__show"
+                ;;
+            mwc__subcmd__node__subcmd__help,stream)
+                cmd="mwc__subcmd__node__subcmd__help__subcmd__stream"
                 ;;
             mwc__subcmd__node__subcmd__help__subcmd__environment,set)
                 cmd="mwc__subcmd__node__subcmd__help__subcmd__environment__subcmd__set"
@@ -9018,7 +9027,7 @@ _mwc() {
             return 0
             ;;
         mwc__subcmd__help__subcmd__node)
-            opts="list show from create edit delete run_list environment"
+            opts="list show from create edit delete run_list environment stream"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -9200,6 +9209,20 @@ _mwc() {
             return 0
             ;;
         mwc__subcmd__help__subcmd__node__subcmd__show)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        mwc__subcmd__help__subcmd__node__subcmd__stream)
             opts=""
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
@@ -9914,7 +9937,7 @@ _mwc() {
             return 0
             ;;
         mwc__subcmd__node)
-            opts="-c -V -E -e -d -u -k -s -y -F -v -z -h --config --config-option --verbose --color --no-color --environment --editor --disable-editing --user --key --server-url --yes --defaults --print-after --format --profile --version --local-mode --help list show from create edit delete rm remove del run_list environment help"
+            opts="-c -V -E -e -d -u -k -s -y -F -v -z -h --config --config-option --verbose --color --no-color --environment --editor --disable-editing --user --key --server-url --yes --defaults --print-after --format --profile --version --local-mode --help list show from create edit delete rm remove del run_list environment stream help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -10614,7 +10637,7 @@ _mwc() {
             return 0
             ;;
         mwc__subcmd__node__subcmd__help)
-            opts="list show from create edit delete run_list environment help"
+            opts="list show from create edit delete run_list environment stream help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -10810,6 +10833,20 @@ _mwc() {
             return 0
             ;;
         mwc__subcmd__node__subcmd__help__subcmd__show)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        mwc__subcmd__node__subcmd__help__subcmd__stream)
             opts=""
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
@@ -11303,6 +11340,88 @@ _mwc() {
                     return 0
                     ;;
                 -S)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                --config)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                -c)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                --config-option)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                --environment)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                -E)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                --editor)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                -e)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                --user)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                -u)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                --key)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                -k)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                --server-url)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                -s)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                --format)
+                    COMPREPLY=($(compgen -W "summary text json yaml pp" -- "${cur}"))
+                    return 0
+                    ;;
+                -F)
+                    COMPREPLY=($(compgen -W "summary text json yaml pp" -- "${cur}"))
+                    return 0
+                    ;;
+                --profile)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        mwc__subcmd__node__subcmd__stream)
+            opts="-c -V -E -e -d -u -k -s -y -F -v -z -h --last-event-id --no-reconnect --config --config-option --verbose --color --no-color --environment --editor --disable-editing --user --key --server-url --yes --defaults --print-after --format --profile --version --local-mode --help"
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                --last-event-id)
                     COMPREPLY=($(compgen -f "${cur}"))
                     return 0
                     ;;

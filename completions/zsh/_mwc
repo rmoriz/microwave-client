@@ -893,6 +893,45 @@ esac
     ;;
 esac
 ;;
+(stream)
+_arguments "${_arguments_options[@]}" : \
+'--last-event-id=[Initial Last-Event-ID value for resuming the stream]:ID:_default' \
+'-c+[The configuration file to use]:CONFIG:_files' \
+'--config=[The configuration file to use]:CONFIG:_files' \
+'*--config-option=[Override a single configuration option (KEY=VALUE)]:OPTION=VALUE:_default' \
+'-E+[Set the Chef environment]:ENVIRONMENT:_default' \
+'--environment=[Set the Chef environment]:ENVIRONMENT:_default' \
+'-e+[Set the editor to use for interactive commands]:EDITOR:_default' \
+'--editor=[Set the editor to use for interactive commands]:EDITOR:_default' \
+'-u+[Chef Infra Server API client username]:USER:_default' \
+'--user=[Chef Infra Server API client username]:USER:_default' \
+'-k+[Chef Infra Server API client key]:KEY:_files' \
+'--key=[Chef Infra Server API client key]:KEY:_files' \
+'-s+[Chef Infra Server URL]:SERVER_URL:_default' \
+'--server-url=[Chef Infra Server URL]:SERVER_URL:_default' \
+'-F+[Which format to use for output]:FORMAT:(summary text json yaml pp)' \
+'--format=[Which format to use for output]:FORMAT:(summary text json yaml pp)' \
+'--profile=[The credentials profile to select]:PROFILE:_default' \
+'--no-reconnect[Exit when the stream ends instead of reconnecting]' \
+'*-V[More verbose output. Use twice or three times for more]' \
+'*--verbose[More verbose output. Use twice or three times for more]' \
+'--color[Use colored output (default)]' \
+'--no-color[Disable colored output]' \
+'-d[Do not open EDITOR, just accept the data as is]' \
+'--disable-editing[Do not open EDITOR, just accept the data as is]' \
+'-y[Say yes to all prompts for confirmation]' \
+'--yes[Say yes to all prompts for confirmation]' \
+'--defaults[Accept default values for all questions]' \
+'--print-after[Show the data after a destructive operation]' \
+'-v[Show version information]' \
+'--version[Show version information]' \
+'-z[Point knife commands at a local repository instead of a server]' \
+'--local-mode[Point knife commands at a local repository instead of a server]' \
+'-h[Print help]' \
+'--help[Print help]' \
+'::node -- Show only events for this node:_default' \
+&& ret=0
+;;
 (help)
 _arguments "${_arguments_options[@]}" : \
 ":: :_mwc__subcmd__node__subcmd__help_commands" \
@@ -992,6 +1031,10 @@ _arguments "${_arguments_options[@]}" : \
         esac
     ;;
 esac
+;;
+(stream)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
 ;;
 (help)
 _arguments "${_arguments_options[@]}" : \
@@ -7892,6 +7935,10 @@ _arguments "${_arguments_options[@]}" : \
     ;;
 esac
 ;;
+(stream)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
         esac
     ;;
 esac
@@ -10097,6 +10144,7 @@ _mwc__subcmd__help__subcmd__node_commands() {
 'delete:Delete a node' \
 'run_list:Manage the run list' \
 'environment:Manage the node'\''s environment' \
+'stream:Stream live converge logs from nodes' \
     )
     _describe -t commands 'mwc help node commands' commands "$@"
 }
@@ -10172,6 +10220,11 @@ _mwc__subcmd__help__subcmd__node__subcmd__run_list__subcmd__set_commands() {
 _mwc__subcmd__help__subcmd__node__subcmd__show_commands() {
     local commands; commands=()
     _describe -t commands 'mwc help node show commands' commands "$@"
+}
+(( $+functions[_mwc__subcmd__help__subcmd__node__subcmd__stream_commands] )) ||
+_mwc__subcmd__help__subcmd__node__subcmd__stream_commands() {
+    local commands; commands=()
+    _describe -t commands 'mwc help node stream commands' commands "$@"
 }
 (( $+functions[_mwc__subcmd__help__subcmd__org_commands] )) ||
 _mwc__subcmd__help__subcmd__org_commands() {
@@ -10487,6 +10540,7 @@ _mwc__subcmd__node_commands() {
 'del:Delete a node' \
 'run_list:Manage the run list' \
 'environment:Manage the node'\''s environment' \
+'stream:Stream live converge logs from nodes' \
 'help:Print this message or the help of the given subcommand(s)' \
     )
     _describe -t commands 'mwc node commands' commands "$@"
@@ -10579,6 +10633,7 @@ _mwc__subcmd__node__subcmd__help_commands() {
 'delete:Delete a node' \
 'run_list:Manage the run list' \
 'environment:Manage the node'\''s environment' \
+'stream:Stream live converge logs from nodes' \
 'help:Print this message or the help of the given subcommand(s)' \
     )
     _describe -t commands 'mwc node help commands' commands "$@"
@@ -10661,6 +10716,11 @@ _mwc__subcmd__node__subcmd__help__subcmd__show_commands() {
     local commands; commands=()
     _describe -t commands 'mwc node help show commands' commands "$@"
 }
+(( $+functions[_mwc__subcmd__node__subcmd__help__subcmd__stream_commands] )) ||
+_mwc__subcmd__node__subcmd__help__subcmd__stream_commands() {
+    local commands; commands=()
+    _describe -t commands 'mwc node help stream commands' commands "$@"
+}
 (( $+functions[_mwc__subcmd__node__subcmd__list_commands] )) ||
 _mwc__subcmd__node__subcmd__list_commands() {
     local commands; commands=()
@@ -10725,6 +10785,11 @@ _mwc__subcmd__node__subcmd__run_list__subcmd__set_commands() {
 _mwc__subcmd__node__subcmd__show_commands() {
     local commands; commands=()
     _describe -t commands 'mwc node show commands' commands "$@"
+}
+(( $+functions[_mwc__subcmd__node__subcmd__stream_commands] )) ||
+_mwc__subcmd__node__subcmd__stream_commands() {
+    local commands; commands=()
+    _describe -t commands 'mwc node stream commands' commands "$@"
 }
 (( $+functions[_mwc__subcmd__org_commands] )) ||
 _mwc__subcmd__org_commands() {

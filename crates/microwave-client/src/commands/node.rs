@@ -7,6 +7,7 @@ use clap::{Args, Subcommand};
 use serde_json::{json, Value};
 
 use crate::commands::edit;
+use crate::commands::node_stream::{self, StreamArgs};
 use crate::commands::object_file;
 use crate::commands::run_list;
 use crate::commands::{emit, list_map, print_value, CliError, Session};
@@ -131,6 +132,8 @@ pub enum NodeCommand {
     RunList(RunListArgs),
     /// Manage the node's environment.
     Environment(EnvironmentArgs),
+    /// Stream live converge logs from nodes.
+    Stream(StreamArgs),
 }
 
 pub async fn run(session: &Session, command: NodeCommand) -> Result<(), CliError> {
@@ -164,6 +167,7 @@ pub async fn run(session: &Session, command: NodeCommand) -> Result<(), CliError
         NodeCommand::Environment(args) => match args.command {
             EnvironmentCommand::Set(args) => set_environment(session, args).await,
         },
+        NodeCommand::Stream(args) => node_stream::run(session, args).await,
     }
 }
 
