@@ -275,10 +275,11 @@ mwc node stream web-01 -F json  # NDJSON for scripts
 ```
 
 - The server must opt in with `[converge_stream] enabled = true`; otherwise
-  the route returns `404` and `mwc` explains how to enable it. Without `NODE`
-  the API is org-wide and ACL-filtered per node; with `NODE` the command sends
-  `converge-stream?node=<url-encoded NODE>` and the server enforces existence
-  and read permission.
+  the route returns `404` and, when no `NODE` is given, `mwc` explains how to
+  enable it (a `404` for an explicit `NODE` does not include that hint).
+  Without `NODE` the API is org-wide and ACL-filtered per node; with `NODE` the
+  command sends `converge-stream?node=<url-encoded NODE>` and the server
+  enforces existence and read permission.
 - Default `-F summary`/`-F text` prints a compact human-readable line per data
   event (UTC `HH:MM:SS`, node, `log`, `resource` or `run`, plus kind-specific
   fields). Unknown future event kinds print their name and compact JSON data.
@@ -300,7 +301,7 @@ mwc node stream web-01 -F json  # NDJSON for scripts
   immediately with exit `1`; non-503 HTTP errors (including `401`/`403`, `404`
   and other `4xx` replies) are always fatal and never reconnect. `--no-reconnect`
   disables all retries including initial `503`: once open, a clean server EOF
-  exits `0` and a transport error exits `1`.
+  exits `0` and transport, read or protocol/stream errors also exit `1`.
 - The stream is live-only with no history or on-disk replay; only the server's
   in-process `Last-Event-ID` ring is used. `-E/--environment` does not scope the
   stream.

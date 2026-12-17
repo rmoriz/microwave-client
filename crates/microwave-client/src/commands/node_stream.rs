@@ -133,7 +133,10 @@ fn connect_retry_notice(error: &ApiError, backoff: &mut Backoff) -> (Duration, S
             retry_after_seconds,
             ..
         } => {
-            let delay = (*retry_after_seconds).map_or_else(|| backoff.next(), Duration::from_secs);
+            let delay = match retry_after_seconds {
+                Some(seconds) if *seconds > 0 => Duration::from_secs(*seconds),
+                _ => backoff.next(),
+            };
             (
                 delay,
                 format!(
@@ -207,7 +210,7 @@ async fn read_stream(
         ReadError::Retryable(CliError::Message(format!("stream read failed: {error}")))
     })? {
         let events = decoder.push(&chunk).map_err(|error| {
-            ReadError::Retryable(CliError::Message(format!("invalid event stream: {error}")))
+            ReadError::Fatal(CliError::Message(format!("invalid event stream: {error}")))
         })?;
         for event in events {
             backoff.reset();
@@ -222,7 +225,11 @@ async fn read_stream(
 
 fn update_cursor(event: &SseEvent, cursor: &mut Option<String>) {
     if let Some(id) = &event.id {
-        *cursor = Some(id.clone());
+        if id.is_empty() {
+            *cursor = None;
+        } else {
+            *cursor = Some(id.clone());
+        }
     } else if event.event.as_deref() == Some("resync") {
         *cursor = None;
     }
@@ -234,13 +241,7 @@ fn handle_event(
     stdout: &mut impl Write,
 ) -> Result<bool, CliError> {
     let event_name = event.event.as_deref().unwrap_or("message");
-    let parsed = serde_json::from_str::<Value>(&event.data);
-    let null = Value::Null;
-    if let Some(warning) = control_warning(event_name, parsed.as_ref().unwrap_or(&null)) {
-        warn(&warning);
-        return Ok(true);
-    }
-    let data = match parsed {
+    let data = match serde_json::from_str::<Value>(&event.data) {
         Ok(data) => data,
         Err(error) => {
             warn(&format!(
@@ -249,6 +250,10 @@ fn handle_event(
             return Ok(true);
         }
     };
+    if let Some(warning) = control_warning(event_name, &data) {
+        warn(&warning);
+        return Ok(true);
+    }
     let line = match format {
         OutputFormat::Summary | OutputFormat::Text => render_human(event_name, &data),
         OutputFormat::Json => render_json_envelope(event, &data),
@@ -279,24 +284,25 @@ fn render_human(event_name: &str, data: &Value) -> String {
         .unwrap_or("-");
     match event_name {
         "log" => {
-            let line = text_field(data, "line");
-            match data
+            let mut parts = vec![time, node.to_string(), "log".to_string()];
+            if let Some(level) = data
                 .get("level")
                 .and_then(Value::as_str)
                 .filter(|level| !level.is_empty())
             {
-                Some(level) => format!("{time} {node} log {level} {line}"),
-                None => format!("{time} {node} log {line}"),
+                parts.push(level.to_string());
             }
+            push_nonempty(&mut parts, text_field(data, "line"));
+            parts.join(" ")
         }
         "resource" => render_resource(&time, node, data),
         "run" => {
-            let mut line = format!("{time} {node} run {}", text_field(data, "status"));
+            let mut parts = vec![time, node.to_string(), "run".to_string()];
+            push_nonempty(&mut parts, text_field(data, "status"));
             if let Some(error) = format_error(data) {
-                line.push(' ');
-                line.push_str(&error);
+                push_nonempty(&mut parts, &error);
             }
-            line
+            parts.join(" ")
         }
         _ => format!("{time} {node} {event_name} {data}"),
     }
@@ -305,20 +311,27 @@ fn render_human(event_name: &str, data: &Value) -> String {
 fn render_resource(time: &str, node: &str, data: &Value) -> String {
     let resource_type = text_field(data, "resource_type");
     let resource_name = text_field(data, "resource_name");
-    let action = text_field(data, "action");
-    let status = text_field(data, "status");
-    let mut line =
-        format!("{time} {node} resource {resource_type}[{resource_name}] {action} {status}");
+    let mut parts = vec![
+        time.to_string(),
+        node.to_string(),
+        "resource".to_string(),
+        format!("{resource_type}[{resource_name}]"),
+    ];
+    push_nonempty(&mut parts, text_field(data, "action"));
+    push_nonempty(&mut parts, text_field(data, "status"));
     if let Some(duration) = data.get("duration_ms").and_then(Value::as_u64) {
-        line.push_str(" (");
-        line.push_str(&duration.to_string());
-        line.push_str("ms)");
+        parts.push(format!("({duration}ms)"));
     }
     if let Some(error) = format_error(data) {
-        line.push(' ');
-        line.push_str(&error);
+        push_nonempty(&mut parts, &error);
     }
-    line
+    parts.join(" ")
+}
+
+fn push_nonempty(parts: &mut Vec<String>, value: &str) {
+    if !value.is_empty() {
+        parts.push(value.to_string());
+    }
 }
 
 fn format_error(data: &Value) -> Option<String> {
@@ -494,6 +507,78 @@ mod tests {
     }
 
     #[test]
+    fn retry_after_zero_and_missing_fall_back_to_backoff_and_positive_is_honored() {
+        let overloaded_zero = ApiError::Server {
+            status: 503,
+            message: "overloaded".to_string(),
+            retry_after_seconds: Some(0),
+        };
+        let mut backoff = Backoff::new();
+        let (delay, notice) = connect_retry_notice(&overloaded_zero, &mut backoff);
+        assert_eq!(delay, Duration::from_secs(1));
+        assert!(notice.contains("retrying in 1s"), "{notice}");
+        let (delay, _) = connect_retry_notice(&overloaded_zero, &mut backoff);
+        assert_eq!(delay, Duration::from_secs(2));
+
+        let overloaded_missing = ApiError::Server {
+            status: 503,
+            message: "overloaded".to_string(),
+            retry_after_seconds: None,
+        };
+        let mut backoff = Backoff::new();
+        let (delay, notice) = connect_retry_notice(&overloaded_missing, &mut backoff);
+        assert_eq!(delay, Duration::from_secs(1));
+        assert!(notice.contains("retrying in 1s"), "{notice}");
+        assert_eq!(backoff.next(), Duration::from_secs(2));
+
+        let overloaded_positive = ApiError::Server {
+            status: 503,
+            message: "overloaded".to_string(),
+            retry_after_seconds: Some(7),
+        };
+        let mut backoff = Backoff::new();
+        let (delay, notice) = connect_retry_notice(&overloaded_positive, &mut backoff);
+        assert_eq!(delay, Duration::from_secs(7));
+        assert!(notice.contains("retrying in 7s"), "{notice}");
+        assert_eq!(backoff.next(), Duration::from_secs(1));
+    }
+
+    #[test]
+    fn render_human_omits_missing_fields_without_extra_spaces() {
+        assert_eq!(
+            render_human(
+                "log",
+                &json!({"ts": "2026-12-16T10:00:01.120Z", "node_name": "web-01"})
+            ),
+            "10:00:01 web-01 log"
+        );
+        assert_eq!(
+            render_human(
+                "resource",
+                &json!({
+                    "ts": "2026-12-16T10:00:02.000Z",
+                    "node_name": "web-01",
+                    "resource_type": "service",
+                    "resource_name": "nginx",
+                    "action": "restart"
+                })
+            ),
+            "10:00:02 web-01 resource service[nginx] restart"
+        );
+        assert_eq!(
+            render_human(
+                "run",
+                &json!({
+                    "ts": "2026-12-16T10:00:05.000Z",
+                    "node_name": "web-01",
+                    "error": "boom"
+                })
+            ),
+            "10:00:05 web-01 run boom"
+        );
+    }
+
+    #[test]
     fn backoff_starts_at_one_second_doubles_to_cap_and_resets() {
         let mut backoff = Backoff::new();
         let delays: Vec<u64> = (0..6).map(|_| backoff.next().as_secs()).collect();
@@ -553,5 +638,13 @@ mod tests {
         };
         update_cursor(&plain_without_id, &mut cursor);
         assert_eq!(cursor.as_deref(), Some("keep"));
+
+        let empty_id = SseEvent {
+            id: Some(String::new()),
+            event: Some("log".to_string()),
+            data: "{}".to_string(),
+        };
+        update_cursor(&empty_id, &mut cursor);
+        assert_eq!(cursor, None, "an empty id must clear the stored cursor");
     }
 }

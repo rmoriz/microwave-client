@@ -248,6 +248,28 @@ async fn node_stream_404_without_node_hints_at_server_config() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn node_stream_404_with_node_does_not_hint_at_server_config() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/organizations/e2e/converge-stream"))
+        .and(query_param("node", "missing-1"))
+        .respond_with(ResponseTemplate::new(404).set_body_json(json!({"error": "not found"})))
+        .mount(&server)
+        .await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (home, key) = setup(dir.path());
+
+    mwc(&server, &home, &key)
+        .args(["node", "stream", "missing-1", "--no-reconnect"])
+        .assert()
+        .code(1)
+        .stderr(
+            predicate::str::contains("404").and(predicate::str::contains("converge_stream").not()),
+        );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn node_stream_skips_malformed_json_with_warning() {
     let body = concat!(
         "id: boot-1\nevent: log\ndata: {\"org\":\"e2e\",\"node_name\":\"web-01\",\"kind\":\"log\",\"ts\":\"2026-12-16T10:00:01.000Z\",\"line\":\"first\"}\n\n",
@@ -341,6 +363,64 @@ async fn mount_once(server: &MockServer, body: &str) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn decoder_protocol_errors_are_fatal_without_reconnect() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/organizations/e2e/converge-stream"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "text/event-stream")
+                .set_body_bytes(b"data: \xff\n\n".to_vec()),
+        )
+        .mount(&server)
+        .await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (home, key) = setup(dir.path());
+
+    mwc(&server, &home, &key)
+        .args(["node", "stream"])
+        .assert()
+        .code(1)
+        .stdout("")
+        .stderr(
+            predicate::str::contains("invalid event stream")
+                .and(predicate::str::contains("reconnecting").not()),
+        );
+
+    let requests = server.received_requests().await.unwrap();
+    assert_eq!(
+        requests.len(),
+        1,
+        "a deterministic decoder error must not reconnect"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn malformed_control_event_warns_malformed_json_and_advances_cursor() {
+    let server = MockServer::start().await;
+    mount_once(&server, "id: boot-6\nevent: dropped\ndata: {bad\n\n").await;
+    mount_403(&server).await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (home, key) = setup(dir.path());
+
+    mwc(&server, &home, &key)
+        .args(["node", "stream"])
+        .assert()
+        .code(1)
+        .stdout("")
+        .stderr(
+            predicate::str::contains("malformed JSON")
+                .and(predicate::str::contains("dropped 0 events").not()),
+        );
+
+    let requests = server.received_requests().await.unwrap();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(header(&requests[1], "last-event-id"), "boot-6");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn reconnect_resumes_with_last_event_id() {
     let server = MockServer::start().await;
     mount_once(&server, FINITE_STREAM).await;
@@ -387,6 +467,36 @@ async fn resync_without_id_clears_the_cursor() {
     assert!(
         requests[1].headers.get("last-event-id").is_none(),
         "an id-less resync must clear the stored cursor"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn empty_id_clears_the_cursor() {
+    let server = MockServer::start().await;
+    mount_once(
+        &server,
+        concat!(
+            "id: boot-1\nevent: log\ndata: {\"org\":\"e2e\",\"node_name\":\"web-01\",\"kind\":\"log\",\"ts\":\"2026-12-16T10:00:01.000Z\",\"line\":\"first\"}\n\n",
+            "id:\nevent: log\ndata: {\"org\":\"e2e\",\"node_name\":\"web-01\",\"kind\":\"log\",\"ts\":\"2026-12-16T10:00:02.000Z\",\"line\":\"second\"}\n\n",
+        ),
+    )
+    .await;
+    mount_403(&server).await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (home, key) = setup(dir.path());
+
+    mwc(&server, &home, &key)
+        .args(["node", "stream"])
+        .assert()
+        .code(1)
+        .stdout("10:00:01 web-01 log first\n10:00:02 web-01 log second\n");
+
+    let requests = server.received_requests().await.unwrap();
+    assert_eq!(requests.len(), 2);
+    assert!(
+        requests[1].headers.get("last-event-id").is_none(),
+        "an empty id field must clear the stored cursor"
     );
 }
 

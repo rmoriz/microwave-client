@@ -472,3 +472,30 @@ async fn stream_rejects_invalid_extra_headers() {
         Err(other) => panic!("expected Config error, got {other:?}"),
     }
 }
+
+#[tokio::test]
+async fn stream_rejects_reserved_extra_headers_without_sending() {
+    let server = MockServer::start().await;
+    let client = ApiClient::new(&config(&server), 0, None).unwrap();
+    for name in [
+        "accept",
+        "Accept",
+        "content-type",
+        "User-Agent",
+        "x-chef-version",
+        "x-ops-sign",
+        "X-Ops-Authorization-1",
+    ] {
+        match client.get_stream("x", &[(name, "v")]).await {
+            Err(microwave_client_api::ApiError::Config(message)) => {
+                assert!(message.contains("reserved"), "{name}: {message}");
+            }
+            Ok(_) => panic!("expected Config error for reserved header {name}"),
+            Err(other) => panic!("expected Config error for {name}, got {other:?}"),
+        }
+    }
+    assert!(
+        server.received_requests().await.unwrap().is_empty(),
+        "reserved headers must be rejected before sending any request"
+    );
+}

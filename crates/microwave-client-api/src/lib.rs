@@ -171,8 +171,10 @@ impl ApiClient {
 
     /// Send a signed streaming GET and return the unread response.
     ///
-    /// Extra headers are forwarded unsigned. Invalid header names or values
-    /// fail with [`ApiError::Config`] before anything is sent.
+    /// Extra headers are forwarded unsigned. Invalid or reserved header names
+    /// and invalid values fail with [`ApiError::Config`] before anything is
+    /// sent. On a non-2xx response, `Retry-After` is recorded only when it is
+    /// an integer number of seconds.
     pub async fn get_stream(
         &self,
         path: &str,
@@ -184,6 +186,15 @@ impl ApiClient {
                 reqwest::header::HeaderName::from_bytes(name.as_bytes()).map_err(|error| {
                     ApiError::Config(format!("invalid extra header name {name:?}: {error}"))
                 })?;
+            if matches!(
+                name.as_str(),
+                "accept" | "content-type" | "user-agent" | "x-chef-version"
+            ) || name.as_str().starts_with("x-ops-")
+            {
+                return Err(ApiError::Config(format!(
+                    "extra header {name} is reserved and cannot be overridden"
+                )));
+            }
             let value = reqwest::header::HeaderValue::from_str(value).map_err(|error| {
                 ApiError::Config(format!("invalid value for header {name}: {error}"))
             })?;

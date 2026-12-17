@@ -55,9 +55,7 @@ impl SseDecoder {
             .saturating_add(bytes.len())
             .saturating_add(self.data.len());
         if buffered > MAX_EVENT_BYTES {
-            return Err(SseError::TooLarge {
-                limit: MAX_EVENT_BYTES,
-            });
+            return Err(too_large());
         }
         self.line.extend_from_slice(bytes);
         Ok(())
@@ -81,7 +79,11 @@ impl SseDecoder {
             None => (text, ""),
         };
         match field {
-            "id" => self.id = Some(value.to_string()),
+            "id" => {
+                // Keep an explicit empty `id:` as `Some("")` so callers can
+                // distinguish it from an absent id and clear the resume cursor.
+                self.id = Some(value.to_string());
+            }
             "event" => self.event = Some(value.to_string()),
             "data" => self.push_data(value)?,
             _ => {}
@@ -97,9 +99,7 @@ impl SseDecoder {
             .saturating_add(separator)
             .saturating_add(value.len());
         if prospective > MAX_EVENT_BYTES {
-            return Err(SseError::TooLarge {
-                limit: MAX_EVENT_BYTES,
-            });
+            return Err(too_large());
         }
         if self.has_data {
             self.data.push('\n');
@@ -111,12 +111,18 @@ impl SseDecoder {
 
     fn dispatch(&mut self, events: &mut Vec<SseEvent>) {
         let data = std::mem::take(&mut self.data);
-        let has_data = std::mem::replace(&mut self.has_data, false);
+        self.has_data = false;
         let id = self.id.take();
         let event = self.event.take();
-        if has_data && !data.is_empty() {
+        if !data.is_empty() {
             events.push(SseEvent { id, event, data });
         }
+    }
+}
+
+fn too_large() -> SseError {
+    SseError::TooLarge {
+        limit: MAX_EVENT_BYTES,
     }
 }
 
@@ -179,6 +185,25 @@ mod tests {
         );
         let mut decoder = SseDecoder::new();
         assert_eq!(decoder.push(b"data: \xff\n\n"), Err(SseError::InvalidUtf8));
+    }
+
+    #[test]
+    fn rejects_multiline_data_that_accumulates_past_the_limit() {
+        let mut decoder = SseDecoder::new();
+        let half = MAX_EVENT_BYTES / 2;
+        let mut first = b"data: ".to_vec();
+        first.extend(std::iter::repeat_n(b'x', half));
+        first.push(b'\n');
+        assert_eq!(decoder.push(&first).unwrap(), Vec::new());
+
+        let mut second = b"data: ".to_vec();
+        second.extend(std::iter::repeat_n(b'y', half + 1));
+        assert_eq!(
+            decoder.push(&second),
+            Err(SseError::TooLarge {
+                limit: MAX_EVENT_BYTES
+            })
+        );
     }
 
     #[test]
