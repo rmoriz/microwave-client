@@ -177,7 +177,7 @@ credentials profile. A malformed file fails with its path.
 | `configure` | interactive credentials profile |
 | `config` | `show`, `get`, `list`, `use` plus the deprecated `use-profile`, `list-profiles`, `get-profile` |
 | `completions` | emit a completion script: `bash`, `zsh`, `fish`, `elvish`, `powershell` (`-o/--output DIR`) |
-| `node` | `list`, `show` (`-a/--attribute`, `-S`), `create`, `edit`, `from file`, `delete`, `run_list add/remove/set`, `environment set` |
+| `node` | `list`, `show` (`-a/--attribute`, `-S`), `create`, `edit`, `from file`, `delete`, `run_list add/remove/set`, `environment set`, `stream [NODE]` |
 | `role` | `list`, `show`, `create`, `edit`, `from file`, `delete`, `run_list add/remove/set/clear` |
 | `environment` | `list`, `show`, `create`, `edit`, `from file`, `delete` |
 | `client` | `list`, `show`, `create`, `edit`, `delete`, `key list/show/create/delete/edit` |
@@ -262,6 +262,48 @@ mwc ssh -a wt0 -G chef.moriz.net 'role:web' 'sudo cinc-client'
   status. No nodes or no usable attribute exits 10.
 - Key/agent auth only; there is no password or sudo-password handling. The
   interactive/screen/tmux modes are not supported.
+
+## Node stream
+
+`mwc node stream [NODE]` tails the organization's live converge stream over
+Server-Sent Events:
+
+```sh
+mwc node stream                 # every node in the organization
+mwc node stream web-01          # server-side ?node=web-01 filter
+mwc node stream web-01 -F json  # NDJSON for scripts
+```
+
+- The server must opt in with `[converge_stream] enabled = true`; otherwise
+  the route returns `404` and `mwc` explains how to enable it. Without `NODE`
+  the API is org-wide and ACL-filtered per node; with `NODE` the command sends
+  `converge-stream?node=<url-encoded NODE>` and the server enforces existence
+  and read permission.
+- Default `-F summary`/`-F text` prints a compact human-readable line per data
+  event (UTC `HH:MM:SS`, node, `log`, `resource` or `run`, plus kind-specific
+  fields). Unknown future event kinds print their name and compact JSON data.
+- `-F json` prints one compact NDJSON object per data event with `id` (omitted
+  when the event has no id), `event`, and `data`. `-F yaml` and `-F pp` are
+  rejected because a live stream has no single document to render.
+- Server control events never go to stdout in any format: `dropped` and
+  `resync` print warnings on stderr (as do reconnect notices and malformed
+  event JSON), leaving machine-readable stdout clean. Heartbeat comments are
+  ignored.
+- `--last-event-id ID` sets the initial `Last-Event-ID` resume cursor. After a
+  stream is established, a clean EOF or transport error reconnects with a
+  fresh signature and the latest event id seen; `resync` without an id clears
+  the cursor so the next reconnect starts live. Reconnect backoff starts at
+  1 second, doubles to 30 seconds, and resets once an event arrives. `503`
+  honors `Retry-After` (falling back to the current backoff) and retries,
+  including on the initial connection.
+- Before the first connection is established, transport and TLS errors fail
+  immediately with exit `1`; non-503 HTTP errors (including `401`/`403`, `404`
+  and other `4xx` replies) are always fatal and never reconnect. `--no-reconnect`
+  disables all retries including initial `503`: once open, a clean server EOF
+  exits `0` and a transport error exits `1`.
+- The stream is live-only with no history or on-disk replay; only the server's
+  in-process `Last-Event-ID` ring is used. `-E/--environment` does not scope the
+  stream.
 
 ## Users, groups and ACLs
 
@@ -463,6 +505,8 @@ Requests use `X-Ops-Sign` protocol 1.3 only: SHA-256 with PKCS#1 v1.5
 - `mwc ssh` has no password/sudo-password handling, no PTY by default, and no
   interactive/screen/tmux modes.
 - Encrypted data bags support v1/v2/v3; v0 (YAML) is not detected or written.
+- `mwc node stream` is live-only: no stored history, disk replay, or client-side
+  multi-node filtering beyond the server's single `?node=` filter.
 - Bootstrap is Linux/Cinc only: no Windows/WinRM, no Chef Infra Client, no
   license activation, no password SSH, and no sudo password.
 - No organization create/edit/delete/list/show; only `org user add/remove`.
